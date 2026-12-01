@@ -29,6 +29,9 @@ export interface GameMenuProps {
   /** Whether replies are spoken aloud; null hides the switch until known. */
   voiceOutput: boolean | null
   onToggleVoice: (enabled: boolean) => void
+  /** Talk over replies (barge-in), a per-device setting, off by default. */
+  bargeIn: boolean
+  onToggleBargeIn: (enabled: boolean) => void
   /** Glitch's brain setting; null (or no choices: a fixed brain, direct mode)
    * hides the picker. */
   brain: BrainSettings | null
@@ -58,6 +61,8 @@ export function GameMenu({
   onSetDifficulty,
   voiceOutput,
   onToggleVoice,
+  bargeIn,
+  onToggleBargeIn,
   brain,
   onSetBrain,
 }: GameMenuProps) {
@@ -181,12 +186,24 @@ export function GameMenu({
               onToggleVoice(!voiceOutput)
             }}
           >
-            <span className="menu-row-text">Speak replies aloud</span>
+            <span className="menu-row-text">Spoken replies</span>
             <span className="switch-track" aria-hidden="true">
               <span className="switch-thumb" />
             </span>
           </button>
         )}
+        <button
+          type="button"
+          className="menu-row menu-switch"
+          role="switch"
+          aria-checked={bargeIn}
+          onClick={() => onToggleBargeIn(!bargeIn)}
+        >
+          <span className="menu-row-text">Talk over replies</span>
+          <span className="switch-track" aria-hidden="true">
+            <span className="switch-thumb" />
+          </span>
+        </button>
       </section>
     </>
   )

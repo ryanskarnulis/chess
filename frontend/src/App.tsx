@@ -109,6 +109,12 @@ function App() {
     requestHint,
   } = useGame()
   const [menuOpen, setMenuOpen] = useState(false)
+  // Talk over replies (barge-in): per device, off unless the player turned it on.
+  const [bargeIn, setBargeIn] = useState(() => localStorage.getItem('chess-barge-in') === 'on')
+  const toggleBargeIn = (on: boolean) => {
+    localStorage.setItem('chess-barge-in', on ? 'on' : 'off')
+    setBargeIn(on)
+  }
   // The Game menu's Resign… asks here first, in the app's own sheet, before
   // anything is sent — resigning is the one op that always asks, even where
   // the backend's gate would stand aside (before the player has moved).
@@ -281,6 +287,9 @@ function App() {
         progress={agentProgress}
         showCommentary={false}
         disabled={agentAvailable === false}
+        voiceOutput={voiceOutput}
+        onToggleVoice={setVoiceOutput}
+        bargeIn={bargeIn}
       />
       {/* Direct mode, said out loud (audit item 1): with no brain configured
           the game is fully playable against Stockfish and the agent simply
@@ -390,6 +399,8 @@ function App() {
             onSetDifficulty={setDifficulty}
             voiceOutput={voiceOutput}
             onToggleVoice={setVoiceOutput}
+            bargeIn={bargeIn}
+            onToggleBargeIn={toggleBargeIn}
             brain={brain}
             onSetBrain={setBrain}
           />

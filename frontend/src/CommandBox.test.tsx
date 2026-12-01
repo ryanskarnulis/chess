@@ -1,5 +1,5 @@
-import { fireEvent, render, screen } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CommandBox, MAX_COMMAND_LENGTH } from './CommandBox'
 import { unlockAudio } from './tts'
 
@@ -159,5 +159,46 @@ describe('CommandBox', () => {
     fireEvent.change(input, { target: { value: 'play e4' } })
     fireEvent.click(screen.getByRole('button', { name: /send/i }))
     expect(props.onSubmit).toHaveBeenCalledWith('play e4')
+  })
+})
+
+describe('CommandBox: hold the mic to flip spoken replies', () => {
+  beforeEach(() => {
+    vi.stubGlobal('MediaRecorder', class {})
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: { getUserMedia: vi.fn() },
+    })
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+    Reflect.deleteProperty(navigator, 'mediaDevices')
+  })
+
+  it('a hold flips spoken replies and marks the mic muted', async () => {
+    const onToggleVoice = vi.fn()
+    setup({ voiceOutput: true, onToggleVoice })
+    const mic = screen.getByRole('button', { name: 'Start voice conversation' })
+    fireEvent.pointerDown(mic, { button: 0, clientX: 5, clientY: 5, pointerId: 1 })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(600)
+    })
+    fireEvent.pointerUp(mic, { clientX: 5, clientY: 5, pointerId: 1 })
+    fireEvent.click(mic, { detail: 1 })
+    expect(onToggleVoice).toHaveBeenCalledWith(false)
+  })
+
+  it('shows the muted mark while spoken replies are off', () => {
+    setup({ voiceOutput: false, onToggleVoice: vi.fn() })
+    const mic = screen.getByRole('button', { name: 'Start voice conversation' })
+    expect(mic.closest('.mic-hold')).toHaveClass('mic-hold--muted')
+  })
+
+  it('leaves the mic unwrapped until the setting is known', () => {
+    setup({ voiceOutput: null, onToggleVoice: vi.fn() })
+    const mic = screen.getByRole('button', { name: 'Start voice conversation' })
+    expect(mic.closest('.mic-hold')).toBeNull()
   })
 })
