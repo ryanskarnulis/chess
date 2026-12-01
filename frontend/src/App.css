@@ -812,6 +812,38 @@
   cursor: not-allowed;
 }
 
+/* Hold the mic to flip spoken replies. The wrapper is layout-neutral; the
+   hold must not raise the callout menu or start a text selection. */
+.mic-hold {
+  display: contents;
+}
+
+.mic-hold .mic-button {
+  position: relative;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  touch-action: manipulation;
+}
+
+/* Spoken replies off: a small speaker-off mark tucked into the mic's corner. */
+.mic-hold--muted .mic-button::after {
+  content: '';
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 11px;
+  height: 11px;
+  background: var(--muted);
+  -webkit-mask: var(--mute-mark) center / contain no-repeat;
+  mask: var(--mute-mark) center / contain no-repeat;
+  pointer-events: none;
+}
+
+.mic-hold--muted {
+  --mute-mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M11 4.7a.7.7 0 0 0-1.2-.5L6.4 7.6A1.4 1.4 0 0 1 5.4 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.4a1.4 1.4 0 0 1 1 .4l3.4 3.4a.7.7 0 0 0 1.2-.5z'/%3E%3Cline x1='22' x2='16' y1='9' y2='15'/%3E%3Cline x1='16' x2='22' y1='9' y2='15'/%3E%3C/svg%3E");
+}
+
 /* Hands-free mic: the button must read as "live" the whole session — a
    steady glow while waiting for speech, a faster pulse while capturing. */
 .mic-listening {

@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { GatewayLink } from './GatewayLink'
 import { MicButton } from './MicButton'
+import { MicHold } from './MicHold'
 import { unlockAudio } from './tts'
 import { beginInteraction } from './voiceTiming'
 
@@ -26,6 +27,12 @@ export interface CommandBoxProps {
    * behind it (the endpoint 503s), so a dead input is the honest state rather
    * than an error the player has to trip over. */
   disabled?: boolean
+  /** Whether replies are spoken; null (unknown) leaves the mic unwrapped, so
+   * a hold does nothing until the setting has loaded. */
+  voiceOutput?: boolean | null
+  onToggleVoice?: (enabled: boolean) => void
+  /** Talk over replies: the mic listens over a spoken reply and speech cuts it. */
+  bargeIn?: boolean
 }
 
 /**
@@ -40,6 +47,9 @@ export function CommandBox({
   progress = null,
   showCommentary = true,
   disabled = false,
+  voiceOutput = null,
+  onToggleVoice,
+  bargeIn = false,
 }: CommandBoxProps) {
   const [text, setText] = useState('')
   const trimmed = text.trim()
@@ -60,6 +70,16 @@ export function CommandBox({
   // that used to disable Send simply leave it hidden (the input is disabled
   // in those states anyway).
   const sendable = Boolean(trimmed) && !locked
+
+  const mic = (
+    <MicButton
+      onTranscript={onSubmit}
+      /* The player's wait starts when they stop speaking (#317). */
+      beginUtterance={() => beginInteraction('voice')}
+      disabled={locked}
+      bargeIn={bargeIn}
+    />
+  )
 
   return (
     <section className="command-box" aria-label="Agent">
@@ -87,12 +107,18 @@ export function CommandBox({
           )}
           {/* Voice in: the transcript goes down the exact same pipeline as a
               typed command. Renders nothing in unsupporting browsers. */}
-          <MicButton
-            onTranscript={onSubmit}
-            /* The player's wait starts when they stop speaking (#317). */
-            beginUtterance={() => beginInteraction('voice')}
-            disabled={locked}
-          />
+          {voiceOutput !== null && onToggleVoice ? (
+            // Hold the mic to flip spoken replies; a tap still talks.
+            <MicHold
+              className="mic-hold"
+              muted={!voiceOutput}
+              onHold={() => onToggleVoice(!voiceOutput)}
+            >
+              {mic}
+            </MicHold>
+          ) : (
+            mic
+          )}
         </div>
       </form>
       {showCommentary &&

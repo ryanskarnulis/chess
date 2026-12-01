@@ -26,6 +26,8 @@ function menu(overrides: Partial<Parameters<typeof GameMenu>[0]> = {}) {
       onSetDifficulty={vi.fn()}
       voiceOutput={false}
       onToggleVoice={vi.fn()}
+      bargeIn={false}
+      onToggleBargeIn={vi.fn()}
       brain={null}
       onSetBrain={vi.fn()}
       {...overrides}
@@ -136,23 +138,36 @@ describe('GameMenu', () => {
     expect(onSetDifficulty).toHaveBeenCalledWith('advanced')
   })
 
-  it('switches speaking replies aloud, priming audio in the gesture', () => {
+  it('switches spoken replies, priming audio in the gesture', () => {
     const onToggleVoice = vi.fn()
     const { rerender } = render(menu({ onToggleVoice, voiceOutput: false }))
-    const toggle = screen.getByRole('switch', { name: /speak replies aloud/i })
+    const toggle = screen.getByRole('switch', { name: /spoken replies/i })
     expect(toggle).toHaveAttribute('aria-checked', 'false')
     fireEvent.click(toggle)
     expect(unlockAudio).toHaveBeenCalled()
     expect(onToggleVoice).toHaveBeenCalledWith(true)
     rerender(menu({ onToggleVoice, voiceOutput: true }))
-    expect(screen.getByRole('switch')).toHaveAttribute('aria-checked', 'true')
-    fireEvent.click(screen.getByRole('switch'))
+    const on = screen.getByRole('switch', { name: /spoken replies/i })
+    expect(on).toHaveAttribute('aria-checked', 'true')
+    fireEvent.click(on)
     expect(onToggleVoice).toHaveBeenLastCalledWith(false)
   })
 
   it('hides the voice switch until the setting is known', () => {
     render(menu({ voiceOutput: null }))
-    expect(screen.queryByRole('switch')).not.toBeInTheDocument()
+    expect(screen.queryByRole('switch', { name: /spoken replies/i })).not.toBeInTheDocument()
+  })
+
+  it('switches talking over replies, off by default', () => {
+    const onToggleBargeIn = vi.fn()
+    const { rerender } = render(menu({ onToggleBargeIn }))
+    const toggle = screen.getByRole('switch', { name: /talk over replies/i })
+    expect(toggle).toHaveAttribute('aria-checked', 'false')
+    fireEvent.click(toggle)
+    expect(onToggleBargeIn).toHaveBeenCalledWith(true)
+    rerender(menu({ onToggleBargeIn, bargeIn: true }))
+    fireEvent.click(screen.getByRole('switch', { name: /talk over replies/i }))
+    expect(onToggleBargeIn).toHaveBeenLastCalledWith(false)
   })
 
   it('closes from the backdrop', () => {

@@ -488,8 +488,21 @@ describe('App layout', () => {
     expect(screen.queryByRole('button', { name: /voice output/i })).not.toBeInTheDocument()
     await openGameMenu()
     await waitFor(() =>
-      expect(screen.getByRole('switch', { name: /speak replies aloud/i })).toBeInTheDocument(),
+      expect(screen.getByRole('switch', { name: /spoken replies/i })).toBeInTheDocument(),
     )
+  })
+
+  it('keeps talking over replies off until the player turns it on, and remembers it', async () => {
+    localStorage.removeItem('chess-barge-in')
+    render(<App />)
+    await screen.findByRole('navigation', { name: /game controls/i })
+    await openGameMenu()
+    const toggle = await screen.findByRole('switch', { name: /talk over replies/i })
+    expect(toggle).toHaveAttribute('aria-checked', 'false')
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-checked', 'true')
+    expect(localStorage.getItem('chess-barge-in')).toBe('on')
+    localStorage.removeItem('chess-barge-in')
   })
 })
 
