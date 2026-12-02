@@ -437,13 +437,6 @@ describe('MicButton (push-to-talk fallback)', () => {
     await waitFor(() => expect(FakeMediaRecorder.instances).toHaveLength(1))
   })
 
-  it('renders nothing when the browser has no recording support', () => {
-    vi.unstubAllGlobals()
-    // No MediaRecorder / mediaDevices stubs: plain jsdom.
-    render(<MicButton onTranscript={vi.fn()} disabled={false} />)
-    expect(screen.queryByRole('button')).not.toBeInTheDocument()
-  })
-
   it('records, transcribes, and hands the text to onTranscript', async () => {
     stubTranscribeResponse({ ok: true, text: '  pawn to e4  ' })
     const onTranscript = vi.fn()
@@ -543,5 +536,100 @@ describe('MicButton (push-to-talk fallback)', () => {
     // Worst case of all: recording on a dead component, no button left to stop it.
     expect(FakeMediaRecorder.instances).toHaveLength(0)
     expect(fakeTrack.stop).toHaveBeenCalled()
+  })
+})
+
+// A mic that vanishes on one device and not another reads as broken voice, so
+// a browser that can't record gets a greyed mic that says why when tapped (#10).
+describe('MicButton (recording unsupported)', () => {
+  const INSECURE = 'Voice needs a secure (https) page'
+  const NO_RECORDER = "This browser can't record audio"
+
+  function setSecureContext(value: boolean) {
+    Object.defineProperty(window, 'isSecureContext', { configurable: true, value })
+  }
+
+  beforeEach(() => {
+    // No MediaRecorder stub: plain jsdom, which cannot record.
+    vi.unstubAllGlobals()
+  })
+
+  afterEach(() => {
+    Reflect.deleteProperty(window, 'isSecureContext')
+  })
+
+  function renderUnsupported(onTranscript = vi.fn()) {
+    render(<MicButton onTranscript={onTranscript} disabled={false} />)
+    return screen.getByRole('button', { name: /voice input unavailable/i })
+  }
+
+  it('greys the mic with the secure-page reason on a plain-http page', () => {
+    setSecureContext(false)
+    const mic = renderUnsupported()
+    expect(mic).toHaveClass('mic-button', 'mic-unsupported')
+    expect(mic).toHaveAttribute('aria-disabled', 'true')
+    expect(mic).toHaveAttribute('title', INSECURE)
+    expect(mic.querySelector('svg')).toHaveAttribute('aria-hidden', 'true')
+    // Not natively disabled: a disabled button swallows the tap that explains it.
+    expect(mic).toBeEnabled()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('greys the mic with the browser reason on a secure page', () => {
+    setSecureContext(true)
+    const mic = renderUnsupported()
+    expect(mic).toHaveClass('mic-unsupported')
+    expect(mic).toHaveAttribute('aria-disabled', 'true')
+    expect(mic).toHaveAttribute('title', NO_RECORDER)
+  })
+
+  it('treats a MediaRecorder without getUserMedia as unsupported too', () => {
+    setSecureContext(true)
+    vi.stubGlobal('MediaRecorder', FakeMediaRecorder)
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: undefined })
+    expect(renderUnsupported()).toHaveAttribute('title', NO_RECORDER)
+  })
+
+  it('shows the secure-page reason as an alert when tapped', () => {
+    setSecureContext(false)
+    fireEvent.click(renderUnsupported())
+    expect(screen.getByRole('alert')).toHaveTextContent(INSECURE)
+    expect(screen.getByRole('alert')).toHaveClass('mic-error')
+  })
+
+  it('shows the browser reason as an alert when tapped', () => {
+    setSecureContext(true)
+    fireEvent.click(renderUnsupported())
+    expect(screen.getByRole('alert')).toHaveTextContent(NO_RECORDER)
+  })
+
+  it('never attempts a recording, a VAD or a transcription', async () => {
+    setSecureContext(false)
+    stubTranscribeResponse({ ok: true, text: 'pawn to e4' })
+    const onTranscript = vi.fn()
+    const mic = renderUnsupported(onTranscript)
+    fireEvent.click(mic)
+    fireEvent.click(mic)
+    await act(async () => {})
+
+    expect(getUserMedia).not.toHaveBeenCalled()
+    expect(createVad).not.toHaveBeenCalled()
+    expect(unlockAudio).not.toHaveBeenCalled()
+    expect(FakeMediaRecorder.instances).toHaveLength(0)
+    expect(fetch).not.toHaveBeenCalled()
+    expect(onTranscript).not.toHaveBeenCalled()
+    // Still the greyed mic: no state change from the taps.
+    expect(screen.getByRole('button', { name: /voice input unavailable/i })).toHaveClass(
+      'mic-unsupported',
+    )
+  })
+
+  it('stays out of the way of a supported browser', () => {
+    stubMediaSupport()
+    setSecureContext(true)
+    render(<MicButton onTranscript={vi.fn()} disabled={false} />)
+    const mic = screen.getByRole('button', { name: /start voice conversation/i })
+    expect(mic).not.toHaveClass('mic-unsupported')
+    expect(mic).not.toHaveAttribute('aria-disabled')
   })
 })

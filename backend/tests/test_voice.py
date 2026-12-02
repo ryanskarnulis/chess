@@ -106,6 +106,7 @@ def test_speak_forwards_text_and_returns_audio_bytes():
     speech = SpeechClient(
         vocabulary=VOCABULARY,
         client=server.client(),
+        tts_client=server.client(),
         tts_model="tts-test",
         tts_voice="af_test",
     )
@@ -152,7 +153,9 @@ def test_transcribe_malformed_body_raises_response_error():
 
 def test_speak_upstream_http_error_raises_request_error():
     server = FakeSpeechServer(status=503)
-    speech = SpeechClient(vocabulary=VOCABULARY, client=server.client())
+    speech = SpeechClient(
+        vocabulary=VOCABULARY, client=server.client(), tts_client=server.client()
+    )
     with pytest.raises(SpeechRequestError):
         speech.speak("Check!")
 
@@ -161,8 +164,9 @@ def test_speak_upstream_http_error_raises_request_error():
 #
 # The custom voice (Glitch) is served by a dedicated Kokoro-FastAPI container
 # while STT stays on Speaches, so the SpeechClient can carry a second
-# OpenAI-compatible client for TTS only. No `tts_client` means the one
-# backend serves both, exactly as before.
+# OpenAI-compatible client for TTS only. It is required for `speak`: with no
+# `tts_client` there is no fallback to the STT server, whose models and voices
+# are not Kokoro's (speech#12).
 
 
 def test_speak_uses_the_dedicated_tts_client_when_given():
@@ -205,15 +209,24 @@ def test_create_speech_client_wires_an_injected_tts_client():
     assert stt_server.requests == []
 
 
-def test_create_speech_client_without_tts_base_url_uses_one_backend():
-    server = FakeSpeechServer(audio=b"one-backend")
+def test_create_speech_client_without_tts_base_url_has_no_tts_client():
+    server = FakeSpeechServer()
     speech = create_speech_client(
         base_url="http://speaches:8000/v1",
         vocabulary=VOCABULARY,
         client=server.client(),
     )
     assert speech.tts_client is None
-    assert speech.speak("hi") == b"one-backend"
+    assert speech.transcribe(b"opus-bytes") == "pawn to e4"
+
+
+def test_speak_without_a_tts_server_raises_and_sends_nothing():
+    # speech#12: the STT server must never be sent Kokoro's model and voice.
+    server = FakeSpeechServer()
+    speech = SpeechClient(vocabulary=VOCABULARY, client=server.client())
+    with pytest.raises(SpeechRequestError, match="no TTS server configured"):
+        speech.speak("Check!")
+    assert server.requests == []
 
 
 def test_speech_from_env_builds_a_separate_tts_client(monkeypatch):
@@ -228,7 +241,7 @@ def test_speech_from_env_builds_a_separate_tts_client(monkeypatch):
     assert "speaches:8000" in str(speech.client.base_url)
 
 
-def test_speech_from_env_without_tts_url_stays_single_backend(monkeypatch):
+def test_speech_from_env_without_tts_url_has_no_tts_client(monkeypatch):
     from chessapp.app import _speech_from_env
 
     monkeypatch.setenv("SPEECH_BASE_URL", "http://speaches:8000/v1")
@@ -418,7 +431,9 @@ def test_speak_sends_the_speakable_rendering():
     # The wire body carries the spoken form; the caller's string — what the
     # bubble already showed — is never what the TTS reads.
     server = FakeSpeechServer()
-    speech = SpeechClient(vocabulary=VOCABULARY, client=server.client())
+    speech = SpeechClient(
+        vocabulary=VOCABULARY, client=server.client(), tts_client=server.client()
+    )
     speech.speak("Nice.\n\nNxe5.")
     (request,) = server.requests
     assert json.loads(request.read())["input"] == "Nice.\n\nknight takes e 5."
@@ -536,7 +551,10 @@ def test_transcribe_upstream_failure_is_502(ctx):
 def test_speak_endpoint_returns_audio(ctx):
     server = FakeSpeechServer(audio=b"kokoro-mp3")
     client = _client(
-        ctx, speech=SpeechClient(vocabulary=VOCABULARY, client=server.client())
+        ctx,
+        speech=SpeechClient(
+            vocabulary=VOCABULARY, client=server.client(), tts_client=server.client()
+        ),
     )
     response = client.post("/api/voice/speak", json={"text": "Check!"})
     assert response.status_code == 200
@@ -554,10 +572,26 @@ def test_speak_without_speech_service_is_503(ctx):
 def test_speak_upstream_failure_is_502(ctx):
     server = FakeSpeechServer(status=503)
     client = _client(
+        ctx,
+        speech=SpeechClient(
+            vocabulary=VOCABULARY, client=server.client(), tts_client=server.client()
+        ),
+    )
+    response = client.post("/api/voice/speak", json={"text": "Check!"})
+    assert response.status_code == 502
+
+
+def test_speak_without_a_tts_server_is_502_and_sends_nothing(ctx):
+    # No TTS_BASE_URL: the app answers 502 (the browser plays the failure cue)
+    # and never sends Kokoro's model and voice to the STT server (speech#12).
+    server = FakeSpeechServer()
+    client = _client(
         ctx, speech=SpeechClient(vocabulary=VOCABULARY, client=server.client())
     )
     response = client.post("/api/voice/speak", json={"text": "Check!"})
     assert response.status_code == 502
+    assert "no TTS server configured" in response.json()["detail"]
+    assert server.requests == []
 
 
 def test_speak_rejects_blank_text(ctx):

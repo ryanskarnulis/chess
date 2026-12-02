@@ -66,7 +66,8 @@ services:
       SPEECH_BASE_URL: http://host.docker.internal:8400/v1
       # Glitch's custom voice: TTS goes to speech/'s Kokoro-FastAPI (a
       # designed blend — the fleet house voice); STT stays on Speaches.
-      # Unset TTS_BASE_URL to fall back to Speaches for both.
+      # TTS_BASE_URL is required for spoken replies: unset, every reply fails
+      # (502 plus the failure cue); there is no fallback to Speaches.
       TTS_BASE_URL: http://host.docker.internal:8410/v1
       TTS_MODEL: kokoro
       TTS_VOICE: am_fenrir(2)+am_michael(1)

@@ -38,10 +38,12 @@ def trace_path(tmp_path):
 
 
 def speech_app(trace_path, server: FakeSpeechServer | None = None) -> TestClient:
+    server = server or FakeSpeechServer()
     speech = create_speech_client(
         base_url="http://speaches:8000/v1",
         vocabulary=VOCABULARY,
-        client=(server or FakeSpeechServer()).client(),
+        client=server.client(),
+        tts_client=server.client(),
     )
     ctx = ToolContext(session=GameSession())
     return TestClient(create_app(ctx, speech=speech, tracer=JsonlTracer(trace_path)))
@@ -150,6 +152,7 @@ def test_speech_works_untraced_and_with_a_tracer_that_raises():
         base_url="http://speaches:8000/v1",
         vocabulary=VOCABULARY,
         client=FakeSpeechServer().client(),
+        tts_client=FakeSpeechServer().client(),
     )
     for tracer in (None, Broken()):
         ctx = ToolContext(session=GameSession())
