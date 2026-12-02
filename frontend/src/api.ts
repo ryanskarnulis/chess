@@ -632,7 +632,7 @@ export async function transcribe(
   filename = 'clip.webm',
   interactionId?: string,
 ): Promise<string | null> {
-  const text = await requestTranscript(audio, filename, interactionId)
+  const text = await transcribeWithDeadline(audio, filename, interactionId)
   // The interaction's first milestone (#317) — and, when nothing usable came
   // back, its last: an utterance that never becomes a command is still an
   // interaction the player waited on.
@@ -641,9 +641,52 @@ export async function transcribe(
   return text
 }
 
+/**
+ * Client deadline for one /api/voice/transcribe request, in milliseconds
+ * (#577). A request the backend or proxy accepts but never settles is the one
+ * failure the catch blocks cannot see — nothing rejects — so tap-to-talk would
+ * sit on "transcribing" with the mic disabled, and nothing the person could
+ * tap would end it. Same value and shape as the vendored tts.ts
+ * SPEAK_DEADLINE_MS and conductor's: above the backend's own speech timeout
+ * (so a slow but living upstream reports its own 502), well below any
+ * proxy's.
+ */
+const TRANSCRIBE_DEADLINE_MS = 90_000
+
+/** The transcript, or null once the deadline passes. Aborting makes a real
+ * browser cancel the request; racing the timer is what guarantees settlement
+ * for a fetch that ignores the signal. Never rejects. */
+async function transcribeWithDeadline(
+  audio: Blob,
+  filename: string,
+  interactionId: string | undefined,
+): Promise<string | null> {
+  const controller = new AbortController()
+  let expire = () => {}
+  const expired = new Promise<null>((resolve) => {
+    expire = () => resolve(null)
+  })
+  const deadline = setTimeout(() => {
+    controller.abort()
+    expire()
+  }, TRANSCRIBE_DEADLINE_MS)
+  try {
+    return await Promise.race([
+      requestTranscript(audio, filename, controller.signal, interactionId),
+      expired,
+    ])
+  } catch {
+    return null
+  } finally {
+    // Every exit — transcribed, unavailable, failed, expired — drops the timer.
+    clearTimeout(deadline)
+  }
+}
+
 async function requestTranscript(
   audio: Blob,
   filename: string,
+  signal: AbortSignal,
   interactionId: string | undefined,
 ): Promise<string | null> {
   const form = new FormData()
@@ -655,11 +698,14 @@ async function requestTranscript(
     res = await fetch('/api/voice/transcribe', {
       method: 'POST',
       body: form,
+      signal,
       ...(interactionId ? { headers: { 'X-Interaction-Id': interactionId } } : {}),
     })
   } catch {
     return null
   }
+  // Not ok covers 413 (a clip over the backend's size cap), 503 and 502: no
+  // transcript, never a throw.
   if (!res.ok) return null
   const data = (await res.json().catch(() => ({}))) as { text?: unknown }
   // A body that never parsed leaves `{}` behind. Its missing text is "no

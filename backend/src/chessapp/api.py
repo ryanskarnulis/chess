@@ -172,6 +172,7 @@ from chessapp.trace import (
     new_correlation_id,
     turn_record,
 )
+from chessapp.voice_limits import MAX_SPEAK_TEXT_LENGTH, bounded_body_route
 
 logger = logging.getLogger(__name__)
 
@@ -3765,7 +3766,19 @@ def create_app(
             },
         )
 
-    @app.post("/api/voice/transcribe")
+    def _voice_rejected(
+        op: str, interaction_id: str | None, started: float, size: int
+    ) -> None:
+        """A voice request refused for its size (agent-standard#56): traced as
+        `rejected` with the bytes it carried, so the speech records still
+        account for every request the endpoints saw."""
+        _speech_record(op, interaction_id, started, "rejected", bytes=size)
+
+    # Both voice routes answer 413 to a body over `MAX_AUDIO_BYTES`, counted as
+    # it streams (`chessapp/voice_limits.py`). Caps only — no rate limiter.
+    # Registered on the app's own router, so they stay plain routes of `app`.
+    voice_route = bounded_body_route(_voice_rejected)
+
     async def transcribe(
         audio: UploadFile,
         interaction_id: Annotated[str | None, Header(alias="X-Interaction-Id")] = None,
@@ -3775,11 +3788,15 @@ def create_app(
         typed input — voice never gets its own path to the game. Board state
         is untouched here, so nothing is broadcast. Like the brain (503
         without one), voice is optional: no speech service means 503, and an
-        unreachable/failing one is the upstream's fault (502)."""
+        unreachable/failing one is the upstream's fault (502). A body over
+        `MAX_AUDIO_BYTES` is refused with 413 before it is read whole."""
         if speech is None:
             raise HTTPException(
                 status_code=503, detail="voice unavailable: no speech service"
             )
+        # Bounded by the route class: the request stream is cut off at the cap
+        # before the multipart parser sees the excess, so this read cannot be
+        # larger than that.
         data = await audio.read()
         started = time.monotonic()
         try:
@@ -3796,7 +3813,6 @@ def create_app(
         )
         return {"text": text}
 
-    @app.post("/api/voice/speak")
     def speak_text(
         request: SpeakRequest,
         interaction_id: Annotated[str | None, Header(alias="X-Interaction-Id")] = None,
@@ -3804,13 +3820,22 @@ def create_app(
         """TTS proxy: text in, mp3 out — the audio for whatever commentary
         the client decided to voice. Same optionality contract as
         /api/voice/transcribe: 503 without a speech service, 502 when the
-        upstream fails; board state is never touched."""
+        upstream fails; board state is never touched. Text over
+        `MAX_SPEAK_TEXT_LENGTH` characters is refused with 422 — a reply that
+        long would outlast the synthesis wait and come back a failure anyway.
+        Checked here rather than on the model so the refusal is traced."""
+        started = time.monotonic()
+        chars = len(request.text)
+        if chars > MAX_SPEAK_TEXT_LENGTH:
+            _speech_record("tts", interaction_id, started, "rejected", chars=chars)
+            raise HTTPException(
+                status_code=422,
+                detail=f"text too long: at most {MAX_SPEAK_TEXT_LENGTH} characters",
+            )
         if speech is None:
             raise HTTPException(
                 status_code=503, detail="voice unavailable: no speech service"
             )
-        started = time.monotonic()
-        chars = len(request.text)
         try:
             audio = speech.speak(request.text)
         except Exception as exc:
@@ -3822,6 +3847,24 @@ def create_app(
             "tts", interaction_id, started, "ok", chars=chars, bytes=len(audio)
         )
         return Response(content=audio, media_type="audio/mpeg")
+
+    app.router.add_api_route(
+        "/api/voice/transcribe",
+        transcribe,
+        methods=["POST"],
+        responses={413: {"description": "audio above the upload cap"}},
+        route_class_override=voice_route,
+    )
+    app.router.add_api_route(
+        "/api/voice/speak",
+        speak_text,
+        methods=["POST"],
+        responses={
+            413: {"description": "body above the upload cap"},
+            422: {"description": "text blank or above the character cap"},
+        },
+        route_class_override=voice_route,
+    )
 
     @app.post("/api/telemetry/voice", status_code=204)
     def voice_telemetry(report: VoiceTelemetry) -> Response:

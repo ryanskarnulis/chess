@@ -5,7 +5,7 @@ import App from './App'
 import type { GameState } from './api'
 import type { BoardProps } from './Board'
 
-vi.mock('./tts', () => ({ playText: vi.fn() }))
+vi.mock('./tts', () => ({ playText: vi.fn(), stopPlayback: vi.fn() }))
 
 // Chessground refuses synthetic events (`isTrusted`), so what the board is
 // *offered* cannot be read back out of its DOM. The real board still renders —

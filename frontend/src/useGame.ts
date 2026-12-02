@@ -32,7 +32,7 @@ import {
 import { drawAnswer } from './draw'
 import { NO_PROGRESS, applyProgress, coldLabel, moverLabel, type TurnProgress } from './progress'
 import { isPromotion, type PromotionPiece } from './promotion'
-import { playText } from './tts'
+import { playText, stopPlayback } from './tts'
 import {
   beginInteraction,
   correlate,
@@ -338,6 +338,16 @@ export function useGame(): UseGame {
     return true
   }, [armPromotion])
 
+  /** The one place a voice-output value is taken from the server — a load, a
+   * broadcast from another device, a command's `speak`, our own toggle's
+   * confirmation. Off means the reply that is playing stops talking, whatever
+   * turned it off (the mic hold, the menu switch, Glitch's set_voice_output,
+   * another device); a no-op when nothing is playing (#576). */
+  const adoptVoiceOutput = useCallback((enabled: boolean) => {
+    if (!enabled) stopPlayback()
+    setVoiceOutputState(enabled)
+  }, [])
+
   const adoptBrain = useCallback((next: BrainSettings | null) => {
     if (next === null) return
     brainColdRef.current = next.cold
@@ -348,7 +358,7 @@ export function useGame(): UseGame {
    * a change anywhere (another tab, a chat command) is broadcast (#458). */
   const adoptSettings = useCallback(
     (s: Settings) => {
-      setVoiceOutputState(s.voice_output)
+      adoptVoiceOutput(s.voice_output)
       setTierState(s.tier)
       // Undefined (an older backend) stays null: unknown is not direct mode,
       // and the indicator only claims what the server actually said.
@@ -356,7 +366,7 @@ export function useGame(): UseGame {
       setGlitchAvailable(s.glitch_available ?? null)
       adoptBrain(readBrainSettings(s))
     },
-    [adoptBrain],
+    [adoptBrain, adoptVoiceOutput],
   )
 
   // While a switched brain is cold, the end of a turn is when it may have
@@ -740,7 +750,7 @@ export function useGame(): UseGame {
           }
           // speak mirrors the server-side voice_output setting, so an
           // agent-side toggle ("turn on voice") keeps the UI switch in sync.
-          if (typeof response.speak === 'boolean') setVoiceOutputState(response.speak)
+          if (typeof response.speak === 'boolean') adoptVoiceOutput(response.speak)
           // tier mirrors the server-side difficulty the same way, so "make
           // it harder" moves the options-sheet selector too (null: strength
           // was set outside the named tiers).
@@ -760,7 +770,7 @@ export function useGame(): UseGame {
       }
       return ran
     },
-    [apply, refreshColdBrain, setCommentary],
+    [apply, adoptVoiceOutput, refreshColdBrain, setCommentary],
   )
 
   const sendCommand = useCallback(
@@ -821,12 +831,17 @@ export function useGame(): UseGame {
     setHintShapes([{ orig: hint.from, dest: hint.to, brush: 'hint' }])
   }, [])
 
-  const setVoiceOutput = useCallback(async (enabled: boolean) => {
-    // Settings change, not a board mutation. The hook reflects what the
-    // server confirmed, so the toggle can never drift from the truth.
-    const confirmed = await apiSetVoiceOutput(enabled)
-    if (confirmed !== null) setVoiceOutputState(confirmed)
-  }, [])
+  const setVoiceOutput = useCallback(
+    async (enabled: boolean) => {
+      // Muting is heard now, not when the server answers (#576).
+      if (!enabled) stopPlayback()
+      // Settings change, not a board mutation. The hook reflects what the
+      // server confirmed, so the toggle can never drift from the truth.
+      const confirmed = await apiSetVoiceOutput(enabled)
+      if (confirmed !== null) adoptVoiceOutput(confirmed)
+    },
+    [adoptVoiceOutput],
+  )
 
   const setBrain = useCallback(
     async (model: string) => {
