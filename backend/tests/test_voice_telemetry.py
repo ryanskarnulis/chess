@@ -302,3 +302,77 @@ def test_speech_requests_without_a_speech_service_still_503(trace_path):
     )
     assert response.status_code == 503
     assert not trace_path.exists()
+
+
+# --- refused requests are recorded as refused (agent-standard#56) ---------------
+
+
+def test_an_oversized_upload_is_recorded_as_rejected(trace_path):
+    from chessapp.voice_limits import MAX_AUDIO_BYTES
+
+    client = speech_app(trace_path)
+    response = client.post(
+        "/api/voice/transcribe",
+        content=b"x" * 16,
+        headers={
+            "content-type": "multipart/form-data; boundary=b",
+            "content-length": str(MAX_AUDIO_BYTES + 1),
+            "X-Interaction-Id": ID,
+        },
+    )
+
+    assert response.status_code == 413
+    (record,) = records(trace_path)
+    assert (record["kind"], record["op"], record["status"]) == (
+        "speech",
+        "stt",
+        "rejected",
+    )
+    assert record["interaction_id"] == ID
+    # The size it declared: nothing was read, and nothing was transcribed.
+    assert record["bytes"] == MAX_AUDIO_BYTES + 1
+    assert "chars" not in record
+
+
+def test_a_streamed_oversized_upload_records_what_arrived(trace_path):
+    from chessapp.voice_limits import MAX_AUDIO_BYTES
+
+    client = speech_app(trace_path)
+    chunk = b"\0" * (64 * 1024)
+
+    def body():
+        for _ in range(2 * MAX_AUDIO_BYTES // len(chunk)):
+            yield chunk
+
+    response = client.post(
+        "/api/voice/transcribe",
+        content=body(),
+        headers={"content-type": "multipart/form-data; boundary=b"},
+    )
+
+    assert response.status_code == 413
+    (record,) = records(trace_path)
+    assert (record["op"], record["status"]) == ("stt", "rejected")
+    # What arrived when the count crossed the cap (the test client delivers a
+    # body in however many ASGI messages it likes, so no tighter bound).
+    assert record["bytes"] > MAX_AUDIO_BYTES
+
+
+def test_text_over_the_cap_is_recorded_as_rejected_without_the_words(trace_path):
+    from chessapp.voice_limits import MAX_SPEAK_TEXT_LENGTH
+
+    client = speech_app(trace_path)
+    response = client.post(
+        "/api/voice/speak",
+        json={"text": "secretword " * 300},
+        headers={"X-Interaction-Id": ID},
+    )
+
+    assert len("secretword " * 300) > MAX_SPEAK_TEXT_LENGTH
+    assert response.status_code == 422
+    (record,) = records(trace_path)
+    assert (record["op"], record["status"]) == ("tts", "rejected")
+    assert record["interaction_id"] == ID
+    assert record["chars"] == len("secretword " * 300)
+    assert "bytes" not in record
+    assert "secretword" not in json.dumps(record)

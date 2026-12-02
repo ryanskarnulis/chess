@@ -1,5 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { fetchPgn, fetchReview, fetchSettings, fetchState, sendCommand, setBrain } from './api'
+import {
+  fetchPgn,
+  fetchReview,
+  fetchSettings,
+  fetchState,
+  sendCommand,
+  setBrain,
+  transcribe,
+} from './api'
+import { beginInteraction, resetInteractions } from './voiceTiming'
 
 // Direct coverage for the client's never-rejects contract on the helpers whose
 // callers can't exercise the fetch layer: ReviewPanel and PostGameModal mock
@@ -12,6 +21,7 @@ import { fetchPgn, fetchReview, fetchSettings, fetchState, sendCommand, setBrain
 // where the null-handling they feed is also under test.
 
 afterEach(() => {
+  resetInteractions()
   vi.useRealTimers()
   vi.unstubAllGlobals()
 })
@@ -214,5 +224,83 @@ describe('sendCommand (#546)', () => {
     void sendCommand('hi')
     await vi.advanceTimersByTimeAsync(10 * 60_000)
     expect(fetchMock.mock.calls[0][1]?.signal?.aborted).toBe(false)
+  })
+})
+
+describe('transcribe (#577)', () => {
+  const clip = () => new Blob(['x'], { type: 'audio/wav' })
+
+  /** The outcomes the latency telemetry reported, one per finished interaction. */
+  function reportedOutcomes(fetchMock: ReturnType<typeof vi.fn>) {
+    return fetchMock.mock.calls
+      .filter(([url]) => url === '/api/telemetry/voice')
+      .map(([, init]) => JSON.parse(String((init as RequestInit).body)))
+  }
+
+  it('resolves the text the server heard', async () => {
+    fetchAnswers(() =>
+      Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ text: 'e4' }) }),
+    )
+    await expect(transcribe(clip())).resolves.toBe('e4')
+  })
+
+  it('resolves null on a 413 (a clip over the size cap) without throwing', async () => {
+    fetchAnswers(() =>
+      Promise.resolve({
+        ok: false,
+        status: 413,
+        json: () => Promise.resolve({ detail: 'Audio upload too large' }),
+      }),
+    )
+    await expect(transcribe(clip())).resolves.toBeNull()
+  })
+
+  it('gives up on a request that never answers at 90 s, aborting it', async () => {
+    vi.useFakeTimers()
+    let signal: AbortSignal | undefined
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      if (url === '/api/voice/transcribe') {
+        signal = init?.signal ?? undefined
+        return new Promise<Response>(() => {}) // accepted, never answered
+      }
+      return Promise.resolve(new Response(null, { status: 204 }))
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const id = beginInteraction('voice')
+    let settled: string | null | undefined
+    void transcribe(clip(), 'clip.wav', id).then((text) => (settled = text))
+
+    await vi.advanceTimersByTimeAsync(89_999)
+    expect(settled).toBeUndefined()
+    expect(signal?.aborted).toBe(false)
+
+    await vi.advanceTimersByTimeAsync(1)
+    expect(settled).toBeNull()
+    expect(signal?.aborted).toBe(true)
+    // The latency marks still fire: stt_done, then the interaction is ended.
+    const [report] = reportedOutcomes(fetchMock)
+    expect(report.outcome).toBe('no_command')
+    expect(Object.keys(report.marks)).toContain('stt_done')
+  })
+
+  it('gives up on a fetch that ignores the abort signal too', async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => new Promise<Response>(() => {})),
+    )
+    const result = transcribe(clip())
+    await vi.advanceTimersByTimeAsync(90_000)
+    await expect(result).resolves.toBeNull()
+  })
+
+  it('clears the deadline timer once the request settles', async () => {
+    vi.useFakeTimers()
+    fetchAnswers(() =>
+      Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ text: 'hi' }) }),
+    )
+    await expect(transcribe(clip())).resolves.toBe('hi')
+    expect(vi.getTimerCount()).toBe(0)
   })
 })

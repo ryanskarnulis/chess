@@ -1,6 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useGame } from './useGame'
+import { stopPlayback } from './tts'
 import type { GameState, MoveResponse } from './api'
 
 type GameHook = { current: ReturnType<typeof useGame> }
@@ -26,10 +27,12 @@ async function answering(
   })
   return asked
 }
-
 // Playback is a side effect owned by tts.ts (tested there); here we only
 // assert the hook asks for it when — and only when — the backend says so.
-vi.mock('./tts', () => ({ playText: vi.fn(async () => 'ended' as const) }))
+vi.mock('./tts', () => ({
+  playText: vi.fn(async () => 'ended' as const),
+  stopPlayback: vi.fn(),
+}))
 
 const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'
 const AFTER_E4_FEN = 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1'
@@ -1626,6 +1629,117 @@ describe('useGame', () => {
     )
     // The hook reflects what the server confirmed, not what was requested.
     expect(result.current.voiceOutput).toBe(true)
+  })
+
+  describe('muting stops the reply that is playing (#576)', () => {
+    /** Voice output starts on; `/api/settings/voice` answers when `release` runs. */
+    function voiceOnServer() {
+      let release: (confirmed: boolean) => void = () => {}
+      const answer = new Promise<boolean>((resolve) => (release = resolve))
+      fetchMock.mockImplementation((url: string) => {
+        const path = String(url)
+        if (path.includes('/api/settings/voice'))
+          return answer.then((voice_output) => ({
+            ok: true,
+            json: () => Promise.resolve({ voice_output }),
+          }))
+        if (path.endsWith('/api/settings'))
+          return jsonResponse({
+            verbosity: 'normal',
+            voice_output: true,
+            tier: 'casual',
+            skill_level: null,
+            elo: null,
+          })
+        return jsonResponse(state())
+      })
+      return release
+    }
+
+    it("stops playback at once on the user's own mute, before the server answers", async () => {
+      const release = voiceOnServer()
+      const { result } = renderHook(() => useGame())
+      await waitFor(() => expect(result.current.voiceOutput).toBe(true))
+      vi.mocked(stopPlayback).mockClear()
+
+      let pending: Promise<void> = Promise.resolve()
+      act(() => {
+        pending = result.current.setVoiceOutput(false)
+      })
+      expect(stopPlayback).toHaveBeenCalledTimes(1)
+      // The server has not answered: the switch still shows the shared truth.
+      expect(result.current.voiceOutput).toBe(true)
+
+      await act(async () => {
+        release(false)
+        await pending
+      })
+      expect(result.current.voiceOutput).toBe(false)
+    })
+
+    it('stops playback when the server turns voice off through a command (Glitch)', async () => {
+      voiceOnServer()
+      const { result } = renderHook(() => useGame())
+      await waitFor(() => expect(result.current.voiceOutput).toBe(true))
+      vi.mocked(stopPlayback).mockClear()
+      fetchMock.mockImplementation((url: string) =>
+        String(url).includes('/api/command')
+          ? jsonResponse({
+              commentary: 'Voice off.',
+              tool_results: [],
+              state: state(),
+              speak: false,
+            })
+          : jsonResponse(state()),
+      )
+      await act(async () => {
+        await result.current.sendCommand('turn off voice')
+      })
+      expect(result.current.voiceOutput).toBe(false)
+      expect(stopPlayback).toHaveBeenCalled()
+    })
+
+    it('stops playback when another device turns voice off', async () => {
+      voiceOnServer()
+      const { result } = renderHook(() => useGame())
+      await waitFor(() => expect(result.current.voiceOutput).toBe(true))
+      vi.mocked(stopPlayback).mockClear()
+      act(() => FakeWebSocket.instances[0].emit({
+          type: 'settings',
+          settings: {
+            verbosity: 'normal',
+            voice_output: false,
+            tier: 'casual',
+            skill_level: null,
+            elo: null,
+          },
+        }))
+      expect(result.current.voiceOutput).toBe(false)
+      expect(stopPlayback).toHaveBeenCalledTimes(1)
+    })
+
+    it('does not stop playback when voice output turns on', async () => {
+      const { result } = renderHook(() => useGame())
+      await waitFor(() => expect(result.current.voiceOutput).toBe(false))
+      vi.mocked(stopPlayback).mockClear()
+      // The user's own switch (the default mock confirms voice_output: true)...
+      await act(async () => {
+        await result.current.setVoiceOutput(true)
+      })
+      expect(result.current.voiceOutput).toBe(true)
+      // ...and another device's, arriving from the server.
+      act(() => FakeWebSocket.instances[0].emit({
+          type: 'settings',
+          settings: {
+            verbosity: 'normal',
+            voice_output: true,
+            tier: 'casual',
+            skill_level: null,
+            elo: null,
+          },
+        }))
+      expect(stopPlayback).not.toHaveBeenCalled()
+    })
   })
 
   describe('brain setting', () => {

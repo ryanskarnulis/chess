@@ -30,6 +30,7 @@ from chessapp.speech_client import (
 )
 from chessapp.tools import ToolContext
 from chessapp.voice import STT_PROMPT, VOCABULARY, normalize_transcript, speakable
+from chessapp.voice_limits import MAX_AUDIO_BYTES, MAX_SPEAK_TEXT_LENGTH
 from fakes import ScriptedBrain, scripted_app
 
 
@@ -643,3 +644,163 @@ def test_transcribe_never_touches_game_state(ctx):
         files={"audio": ("clip.webm", b"opus-bytes", "audio/webm")},
     )
     assert ctx.session.fen() == before
+
+
+# --- payload limits (agent-standard#56) ----------------------------------------
+#
+# Caps only, no rate limiter. The upload cap is counted as the body streams
+# (a chunked upload declares no length), with Content-Length as the early exit;
+# rejected input must never reach the speech service. Ported from PCC's
+# `test_voice.py`.
+
+
+class RecordingSpeech:
+    """A `SpeechClient` stand-in that records whether it was reached at all."""
+
+    def __init__(self):
+        self.calls: list[str] = []
+
+    def transcribe(self, data, filename="audio.webm"):
+        self.calls.append("transcribe")
+        return "transcript"
+
+    def speak(self, text):
+        self.calls.append("speak")
+        return b"mp3-bytes"
+
+
+@pytest.fixture
+def recording(ctx):
+    speech = RecordingSpeech()
+    return TestClient(create_app(ctx, speech=speech)), speech
+
+
+_BOUNDARY = "chessvoiceboundary"
+_MULTIPART_HEAD = (
+    f"--{_BOUNDARY}\r\n"
+    'Content-Disposition: form-data; name="audio"; filename="clip.wav"\r\n'
+    "Content-Type: audio/wav\r\n\r\n"
+).encode()
+_MULTIPART_TAIL = f"\r\n--{_BOUNDARY}--\r\n".encode()
+# What the multipart envelope costs on top of the audio itself. The ceiling
+# bounds the whole request body, so the tests size the audio to hit it exactly.
+_ENVELOPE = len(_MULTIPART_HEAD) + len(_MULTIPART_TAIL)
+_MULTIPART_TYPE = f"multipart/form-data; boundary={_BOUNDARY}"
+_CHUNK = 64 * 1024
+
+
+def _upload_of_total_size(total: int) -> bytes:
+    """A multipart body whose *whole* length is exactly `total` bytes."""
+    body = _MULTIPART_HEAD + b"\0" * (total - _ENVELOPE) + _MULTIPART_TAIL
+    assert len(body) == total
+    return body
+
+
+def _chunked(body: bytes):
+    """Yield the body in pieces: httpx sends an iterator without a length as
+    `Transfer-Encoding: chunked`, the case a Content-Length check cannot catch."""
+    for start in range(0, len(body), _CHUNK):
+        yield body[start : start + _CHUNK]
+
+
+def test_transcribe_accepts_a_body_at_the_exact_limit(recording):
+    client, speech = recording
+    response = client.post(
+        "/api/voice/transcribe",
+        content=_upload_of_total_size(MAX_AUDIO_BYTES),
+        headers={"content-type": _MULTIPART_TYPE},
+    )
+    assert response.status_code == 200
+    assert speech.calls == ["transcribe"]
+
+
+def test_transcribe_rejects_one_byte_over_the_limit(recording):
+    client, speech = recording
+    response = client.post(
+        "/api/voice/transcribe",
+        content=_upload_of_total_size(MAX_AUDIO_BYTES + 1),
+        headers={"content-type": _MULTIPART_TYPE},
+    )
+    assert response.status_code == 413
+    assert "too large" in response.json()["detail"]
+    assert speech.calls == []  # nothing was forwarded upstream
+
+
+def test_transcribe_rejects_a_chunked_upload_without_content_length(recording):
+    client, speech = recording
+    response = client.post(
+        "/api/voice/transcribe",
+        content=_chunked(_upload_of_total_size(MAX_AUDIO_BYTES + 1)),
+        headers={"content-type": _MULTIPART_TYPE},
+    )
+    assert "content-length" not in response.request.headers
+    assert response.request.headers["transfer-encoding"] == "chunked"
+    assert response.status_code == 413
+    assert speech.calls == []
+
+
+def test_transcribe_accepts_a_chunked_upload_at_the_limit(recording):
+    client, speech = recording
+    response = client.post(
+        "/api/voice/transcribe",
+        content=_chunked(_upload_of_total_size(MAX_AUDIO_BYTES)),
+        headers={"content-type": _MULTIPART_TYPE},
+    )
+    assert response.status_code == 200
+    assert speech.calls == ["transcribe"]
+
+
+def test_transcribe_rejects_an_oversized_declared_length(recording):
+    """A truthful `Content-Length` is refused before the body is read."""
+    client, speech = recording
+    response = client.post(
+        "/api/voice/transcribe",
+        content=b"x" * 16,
+        headers={
+            "content-type": _MULTIPART_TYPE,
+            "content-length": str(MAX_AUDIO_BYTES + 1),
+        },
+    )
+    assert response.status_code == 413
+    assert speech.calls == []
+
+
+def test_speak_accepts_text_at_the_exact_limit(recording):
+    client, speech = recording
+    response = client.post(
+        "/api/voice/speak", json={"text": "a" * MAX_SPEAK_TEXT_LENGTH}
+    )
+    assert response.status_code == 200
+    assert speech.calls == ["speak"]
+
+
+def test_speak_rejects_one_character_over_the_limit(recording):
+    client, speech = recording
+    response = client.post(
+        "/api/voice/speak", json={"text": "a" * (MAX_SPEAK_TEXT_LENGTH + 1)}
+    )
+    assert response.status_code == 422
+    assert "too long" in response.json()["detail"]
+    assert speech.calls == []
+
+
+def test_speak_rejects_an_oversized_body_before_validating_it(recording):
+    """The byte ceiling covers the JSON side too: a megabyte-scale text field
+    is refused as a payload rather than buffered whole and then 422'd."""
+    client, speech = recording
+    body = b'{"text": "' + b"a" * (MAX_AUDIO_BYTES + 1) + b'"}'
+    response = client.post(
+        "/api/voice/speak",
+        content=body,
+        headers={"content-type": "application/json"},
+    )
+    assert response.status_code == 413
+    assert speech.calls == []
+
+
+def test_the_caps_leave_other_endpoints_alone(recording):
+    """The size guard wraps the voice routes only: the command endpoint's own
+    8,000-character cap is the one that governs it."""
+    client, _ = recording
+    response = client.post("/api/command", json={"text": "a" * 9_000})
+    assert response.status_code == 422
