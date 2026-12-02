@@ -859,6 +859,14 @@
   color: var(--muted);
 }
 
+/* The browser can't record (plain-http page, no MediaRecorder): greyed but
+   still tappable — a tap says why in the mic-error line (speech#10). */
+.command-box .mic-button.mic-unsupported {
+  color: var(--muted);
+  opacity: 0.45;
+  cursor: help;
+}
+
 @keyframes mic-pulse {
   0%,
   100% {
