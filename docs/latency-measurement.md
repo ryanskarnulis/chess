@@ -46,7 +46,11 @@ The same id is sent on the transcription (`X-Interaction-Id`), in the
 command body (`interaction_id`), and on the speech request. `/api/command`
 answers with the turn's `correlation_id`, which the browser's report repeats.
 So one voice interaction produces four joinable records: `speech/stt`,
-`turn`, `speech/tts` and `voice`.
+`turn`, `speech/tts` and `voice`. A reply over the speak route's 2,000
+characters is spoken in pieces (speech's `tts.ts`), one request and so one
+`speech/tts` record per piece, all under the same id; the browser's
+`tts_ready` and `playback_started` still mark the first piece only, and
+`playback_ended` the last.
 
 The browser records these marks, in order:
 

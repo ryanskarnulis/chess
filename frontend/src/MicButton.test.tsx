@@ -223,6 +223,31 @@ describe('MicButton (hands-free conversation mode)', () => {
     expect(screen.getByRole('button', { name: /voice conversation/i })).toBeInTheDocument()
   })
 
+  it('says a recording over the size cap was too long and keeps listening (speech#17)', async () => {
+    // The real api.ts runs here: a 413 is its own answer, not "unavailable".
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('{"detail":"Audio upload too large"}', { status: 413 })),
+    )
+    const onTranscript = vi.fn()
+    render(<MicButton onTranscript={onTranscript} disabled={false} />)
+    await enterConversation()
+
+    speak()
+    expect(await screen.findByRole('alert')).toHaveTextContent('That recording was too long')
+    expect(screen.getByRole('alert')).not.toHaveTextContent(/unavailable/i)
+    await waitFor(() => expect(fakeVad.resume).toHaveBeenCalled())
+    expect(fakeVad.destroy).not.toHaveBeenCalled()
+    expectNotWedged()
+    expect(screen.getByRole('button', { name: /stop listening/i })).toBeInTheDocument()
+    expect(onTranscript).not.toHaveBeenCalled()
+
+    // The next utterance is heard as usual.
+    stubTranscribeResponse({ ok: true, text: 'pawn to e4' })
+    speak()
+    await waitFor(() => expect(onTranscript).toHaveBeenCalledWith('pawn to e4', undefined))
+  })
+
   // --- a turn that dies must still leave the loop recoverable (#232) -------
   //
   // The primary voice device is a phone on wifi and the backend container
@@ -467,6 +492,23 @@ describe('MicButton (push-to-talk fallback)', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent(/unavailable/i)
     expect(onTranscript).not.toHaveBeenCalled()
+  })
+
+  it('says a recording over the size cap was too long and returns to idle (speech#17)', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('{"detail":"Audio upload too large"}', { status: 413 })),
+    )
+    const onTranscript = vi.fn()
+    render(<MicButton onTranscript={onTranscript} disabled={false} />)
+
+    fireEvent.click(screen.getByRole('button', { name: /voice conversation/i }))
+    await waitFor(() => expect(FakeMediaRecorder.instances).toHaveLength(1))
+    fireEvent.click(screen.getByRole('button', { name: /stop recording/i }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('That recording was too long')
+    expect(onTranscript).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: /start voice conversation/i })).toBeEnabled()
   })
 
   it('shows an error when the microphone is blocked', async () => {

@@ -617,27 +617,35 @@ export async function setBrain(model: string): Promise<BrainSettings | null> {
   return brainSettings(await res.json().catch(() => null))
 }
 
+/** What `transcribe` resolves for a recording over the voice route's size cap
+ * (a 413): voice works, that clip was just too long. The vendored MicButton
+ * says so and keeps a hands-free conversation listening (speech#17). */
+export interface TooLong {
+  tooLong: true
+}
+
 /**
  * Send recorded audio to the backend for transcription. Never throws: returns
- * the recognized text, or null for every way there is no text — voice
- * unavailable (no speech service → 503, speech backend down → 502), the
- * request never arriving, or a body with nothing readable in it. The hands-free
- * loop awaits this between pausing and resuming the mic, so a rejection here is
- * a session that stops listening with no diagnostic (#232); null is the shape
- * it already handles. The caller feeds the text into the same command pipeline
- * as typed input — voice never gets its own path.
+ * the recognized text; `{ tooLong: true }` for a clip over the backend's size
+ * cap (413); or null for every other way there is no text — voice unavailable
+ * (no speech service → 503, speech backend down → 502), the request never
+ * arriving, or a body with nothing readable in it. The hands-free loop awaits
+ * this between pausing and resuming the mic, so a rejection here is a session
+ * that stops listening with no diagnostic (#232); null is the shape it already
+ * handles. The caller feeds the text into the same command pipeline as typed
+ * input — voice never gets its own path.
  */
 export async function transcribe(
   audio: Blob,
   filename = 'clip.webm',
   interactionId?: string,
-): Promise<string | null> {
+): Promise<string | TooLong | null> {
   const text = await transcribeWithDeadline(audio, filename, interactionId)
   // The interaction's first milestone (#317) — and, when nothing usable came
   // back, its last: an utterance that never becomes a command is still an
   // interaction the player waited on.
   mark(interactionId, 'stt_done')
-  if (text === null || !text.trim()) finishInteraction(interactionId, 'no_command')
+  if (typeof text !== 'string' || !text.trim()) finishInteraction(interactionId, 'no_command')
   return text
 }
 
@@ -660,7 +668,7 @@ async function transcribeWithDeadline(
   audio: Blob,
   filename: string,
   interactionId: string | undefined,
-): Promise<string | null> {
+): Promise<string | TooLong | null> {
   const controller = new AbortController()
   let expire = () => {}
   const expired = new Promise<null>((resolve) => {
@@ -688,7 +696,7 @@ async function requestTranscript(
   filename: string,
   signal: AbortSignal,
   interactionId: string | undefined,
-): Promise<string | null> {
+): Promise<string | TooLong | null> {
   const form = new FormData()
   // The filename extension tells the speech backend the container format
   // (webm from MediaRecorder push-to-talk, wav from the hands-free VAD).
@@ -704,8 +712,10 @@ async function requestTranscript(
   } catch {
     return null
   }
-  // Not ok covers 413 (a clip over the backend's size cap), 503 and 502: no
-  // transcript, never a throw.
+  // A clip over the backend's size cap: its own answer, so the mic can say so
+  // rather than call voice unavailable.
+  if (res.status === 413) return { tooLong: true }
+  // Not ok otherwise covers 503 and 502: no transcript, never a throw.
   if (!res.ok) return null
   const data = (await res.json().catch(() => ({}))) as { text?: unknown }
   // A body that never parsed leaves `{}` behind. Its missing text is "no

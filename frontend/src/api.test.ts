@@ -244,7 +244,7 @@ describe('transcribe (#577)', () => {
     await expect(transcribe(clip())).resolves.toBe('e4')
   })
 
-  it('resolves null on a 413 (a clip over the size cap) without throwing', async () => {
+  it('resolves too-long on a 413 (a clip over the size cap) without throwing (speech#17)', async () => {
     fetchAnswers(() =>
       Promise.resolve({
         ok: false,
@@ -252,7 +252,31 @@ describe('transcribe (#577)', () => {
         json: () => Promise.resolve({ detail: 'Audio upload too large' }),
       }),
     )
-    await expect(transcribe(clip())).resolves.toBeNull()
+    await expect(transcribe(clip())).resolves.toEqual({ tooLong: true })
+  })
+
+  it('ends a too-long clip\'s interaction as no command, after stt_done', async () => {
+    const fetchMock = vi.fn((url: string) =>
+      Promise.resolve(
+        url === '/api/voice/transcribe'
+          ? new Response('{"detail":"Audio upload too large"}', { status: 413 })
+          : new Response(null, { status: 204 }),
+      ),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    const id = beginInteraction('voice')
+    await expect(transcribe(clip(), 'clip.wav', id)).resolves.toEqual({ tooLong: true })
+    await vi.waitFor(() => expect(reportedOutcomes(fetchMock)).toHaveLength(1))
+    const [report] = reportedOutcomes(fetchMock)
+    expect(report.outcome).toBe('no_command')
+    expect(Object.keys(report.marks)).toContain('stt_done')
+  })
+
+  it('still resolves null on the other refusals (503, 502)', async () => {
+    for (const status of [503, 502]) {
+      fetchAnswers(() => Promise.resolve(new Response('{}', { status })))
+      await expect(transcribe(clip())).resolves.toBeNull()
+    }
   })
 
   it('gives up on a request that never answers at 90 s, aborting it', async () => {
@@ -268,7 +292,7 @@ describe('transcribe (#577)', () => {
     vi.stubGlobal('fetch', fetchMock)
 
     const id = beginInteraction('voice')
-    let settled: string | null | undefined
+    let settled: Awaited<ReturnType<typeof transcribe>> | undefined
     void transcribe(clip(), 'clip.wav', id).then((text) => (settled = text))
 
     await vi.advanceTimersByTimeAsync(89_999)
