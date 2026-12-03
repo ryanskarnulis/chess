@@ -9,6 +9,7 @@
 // unhandled with no feedback at all (#231/#232 established the pattern for
 // moves, commands and transcription; the rest of the file follows it).
 
+import type { Heard } from './tts'
 import { finishInteraction, mark } from './voiceTiming'
 
 export interface Outcome {
@@ -494,10 +495,13 @@ export async function sendCommand(
   // before it and the speech after it (#317); omitted when there is none. The
   // origin is the trace's label for where the words came from (#546); omitted
   // for an ordinary command, which the backend records as the panel's.
+  // A heard report rides only a spoken command that talked over the last
+  // reply (#575): offsets into that reply, never its words.
   const body = {
     text,
     ...(interactionId ? { interaction_id: interactionId } : {}),
     ...(options.origin ? { origin: options.origin } : {}),
+    ...(options.heard ? { heard: heardBody(options.heard) } : {}),
   }
   // One outer ceiling for every turn, an ordinary command and a handoff alike
   // (#581). A miss is null like any other turn that never came back. The timer
@@ -538,8 +542,22 @@ export async function sendCommand(
  * runs the turn as the panel's either way. */
 export type CommandOrigin = 'panel' | 'handoff'
 
+/** A heard report as `/api/command` takes it (#575): the voice client's
+ * fields, in snake case. */
+function heardBody(heard: Heard) {
+  return {
+    played_ms: heard.playedMs,
+    total_ms: heard.totalMs,
+    heard_chars: heard.heardChars,
+    total_chars: heard.totalChars,
+  }
+}
+
 export interface CommandOptions {
   origin?: CommandOrigin
+  /** Barge-in (#575): how much of the last spoken reply the player heard
+   * before this spoken command cut it off. Never sent with a typed one. */
+  heard?: Heard
   /** Give up on the turn after this long (ms). Absent: `COMMAND_CEILING_MS`. */
   timeoutMs?: number
   /** Sent as `Idempotency-Key`: the same key on every retry of one request,

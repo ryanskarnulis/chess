@@ -32,7 +32,7 @@ import {
 import { drawAnswer } from './draw'
 import { NO_PROGRESS, applyProgress, coldLabel, moverLabel, type TurnProgress } from './progress'
 import { isPromotion, type PromotionPiece } from './promotion'
-import { playText, stopPlayback } from './tts'
+import { playText, stopPlayback, type Heard } from './tts'
 import {
   beginInteraction,
   correlate,
@@ -170,8 +170,10 @@ export interface UseGame {
    */
   agentProgress: string | null
   /** Send a free-form command to the agent. `interactionId` is the
-   * utterance's, for a spoken command (#317); a typed one opens its own. */
-  sendCommand: (text: string, interactionId?: string) => Promise<void>
+   * utterance's, for a spoken command (#317); a typed one opens its own.
+   * `heard` is how much of the last reply played before a spoken command
+   * talked over it (#575). */
+  sendCommand: (text: string, interactionId?: string, heard?: Heard) => Promise<void>
   /**
    * Send what the conductor handed this page off with (#546): an ordinary
    * command, labelled `handoff` in the trace and bounded by the same ceiling as any command. Resolves
@@ -771,8 +773,8 @@ export function useGame(): UseGame {
   )
 
   const sendCommand = useCallback(
-    async (text: string, interactionId?: string) => {
-      await runCommand(text, interactionId)
+    async (text: string, interactionId?: string, heard?: Heard) => {
+      await runCommand(text, interactionId, heard ? { heard } : undefined)
     },
     [runCommand],
   )

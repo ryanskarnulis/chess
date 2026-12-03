@@ -148,6 +148,23 @@ describe('sendCommand (#546)', () => {
     })
   })
 
+  it('sends a heard report in snake case, and nothing when there is none (#575)', async () => {
+    const fetchMock = vi.fn((_url: string, _init: RequestInit) =>
+      Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ commentary: '' }) }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    const heard = { playedMs: 1000, totalMs: 4000, heardChars: 25, totalChars: 100 }
+    await sendCommand('what was the rest?', 3, 'abc123abc123', { heard })
+    expect(sentBody(fetchMock)).toEqual({
+      text: 'what was the rest?',
+      interaction_id: 'abc123abc123',
+      heard: { played_ms: 1000, total_ms: 4000, heard_chars: 25, total_chars: 100 },
+      version: 3,
+    })
+    await sendCommand('play e4', 3)
+    expect(sentBody(fetchMock, 1)).not.toHaveProperty('heard')
+  })
+
   it('sends an Idempotency-Key only when given one (#553)', async () => {
     const fetchMock = vi.fn((_url: string, _init: RequestInit) =>
       Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ commentary: '' }) }),

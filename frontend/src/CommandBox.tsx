@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { GatewayLink } from './GatewayLink'
 import { MicButton } from './MicButton'
 import { MicHold } from './MicHold'
-import { unlockAudio } from './tts'
+import { unlockAudio, type Heard } from './tts'
 import { beginInteraction } from './voiceTiming'
 
 /** The backend's cap on one command (`api.MAX_COMMAND_LENGTH`):
@@ -11,8 +11,10 @@ export const MAX_COMMAND_LENGTH = 8_000
 
 export interface CommandBoxProps {
   /** Send a (trimmed, non-empty) command to the agent. Hands-free voice
-   * awaits the returned promise before listening again. */
-  onSubmit: (text: string, interactionId?: string) => void | Promise<void>
+   * awaits the returned promise before listening again. A spoken command
+   * that talked over a reply carries `heard`, how much of that reply played
+   * (#575); a typed one never does. */
+  onSubmit: (text: string, interactionId?: string, heard?: Heard) => void | Promise<void>
   /** The agent's latest reply, shown below the input. */
   commentary: string | null
   /** A command is in flight — the input locks and a hint replaces the reply. */
@@ -73,6 +75,7 @@ export function CommandBox({
 
   const mic = (
     <MicButton
+      /* Text, interaction id and, after a barge-in, the heard report (#575). */
       onTranscript={onSubmit}
       /* The player's wait starts when they stop speaking (#317). */
       beginUtterance={() => beginInteraction('voice')}
