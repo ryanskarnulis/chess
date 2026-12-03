@@ -34,10 +34,7 @@ jobs:
           # serving manifest can name the code that served it (#317).
           CHESSAPP_REVISION="$(git rev-parse HEAD)" docker compose up -d --build
           if ! git diff --quiet "$before" HEAD -- app.yaml; then
-            cd "$HOME/deploy/gateway"
-            python3 gen.py
-            # `up -d --build` won't recreate the gateway container when only
-            # the bind-mounted generated files changed; Caddy re-reads them
-            # on (re)start, so restart is the real reload (gateway CLAUDE.md).
-            docker compose restart
+            # Regenerate the gateway and reload Caddy in place, so live
+            # connections survive (gateway#15); a no-op when nothing changed.
+            "$HOME/deploy/gateway/reload.sh"
           fi
