@@ -139,7 +139,7 @@ from chessapp.move_source import SourcedMove, reply_attribution
 from chessapp.profiles import BRAIN_CHOICES
 from chessapp.progress import ProgressEvent, ProgressReporter
 from chessapp.provider import ProviderError
-from chessapp.speech_client import SpeechClient
+from chessapp.speech_client import SpeechClient, VoiceStatus, voice_status
 from chessapp.tools import (
     CONFIRM_QUESTIONS,
     GLITCH_NEEDS_MOVER,
@@ -3934,6 +3934,29 @@ def create_app(
             422: {"description": "text blank or above the character cap"},
         },
         route_class_override=voice_route,
+    )
+
+    def voice_state() -> VoiceStatus:
+        """Whether voice can listen and speak right now (speech#14), so the mic
+        greys with a reason instead of failing on a tap. Always 200. The base
+        URLs are the ones the speech client was built from (`_speech_from_env`
+        in `app.py`), read off it rather than from the env a second time; no
+        client is voice off. Plain `def`: the health checks block, so it runs
+        in the threadpool. No rate limiter, and no body to cap: a page asks on
+        load and focus, and the checker caches each answer for 10 s."""
+        stt_url = str(speech.client.base_url) if speech is not None else None
+        tts_url = (
+            str(speech.tts_client.base_url)
+            if speech is not None and speech.tts_client is not None
+            else None
+        )
+        return voice_status(stt_url, tts_url)
+
+    app.router.add_api_route(
+        "/api/voice/status",
+        voice_state,
+        methods=["GET"],
+        response_model=VoiceStatus,
     )
 
     @app.post("/api/telemetry/voice", status_code=204)

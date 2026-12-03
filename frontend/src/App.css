@@ -859,9 +859,11 @@
   color: var(--muted);
 }
 
-/* The browser can't record (plain-http page, no MediaRecorder): greyed but
-   still tappable — a tap says why in the mic-error line (speech#10). */
-.command-box .mic-button.mic-unsupported {
+/* The browser can't record (plain-http page, no MediaRecorder), or voice is
+   down or not set up (speech#14): greyed but still tappable — a tap says why
+   in the mic-error line (speech#10). */
+.command-box .mic-button.mic-unsupported,
+.command-box .mic-button.mic-unavailable {
   color: var(--muted);
   opacity: 0.45;
   cursor: help;
