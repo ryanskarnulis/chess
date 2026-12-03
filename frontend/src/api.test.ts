@@ -4,6 +4,7 @@ import {
   fetchReview,
   fetchSettings,
   fetchState,
+  COMMAND_CEILING_MS,
   sendCommand,
   setBrain,
   transcribe,
@@ -203,7 +204,7 @@ describe('sendCommand (#546)', () => {
     await expect(pending).resolves.toBeNull()
   })
 
-  it('does not abort a turn that answers in time, and sets no timer without a timeout', async () => {
+  it('does not abort a turn that answers in time, and leaves no timer running', async () => {
     vi.useFakeTimers()
     const answer = { commentary: 'ok', tool_results: [], state: {}, speak: false }
     vi.stubGlobal(
@@ -217,13 +218,24 @@ describe('sendCommand (#546)', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
-  it('never times out a command that named no ceiling', async () => {
+  it('gives an ordinary command the same ceiling, then null, and not before (#581)', async () => {
     vi.useFakeTimers()
     const fetchMock = hangingFetch()
     vi.stubGlobal('fetch', fetchMock)
-    void sendCommand('hi')
-    await vi.advanceTimersByTimeAsync(10 * 60_000)
+    const pending = sendCommand('hi')
+    await vi.advanceTimersByTimeAsync(COMMAND_CEILING_MS - 1)
     expect(fetchMock.mock.calls[0][1]?.signal?.aborted).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    await expect(pending).resolves.toBeNull()
+    expect(fetchMock.mock.calls[0][1]?.signal?.aborted).toBe(true)
+  })
+
+  it('keeps the ceiling above the backend worst case: a cold turn and a stalled provider', () => {
+    // 60 s planning clock + ~30 s capped round trip + 60 s narration ceiling
+    // (a cold ~100 s load sits inside the first round trip), and a stalled
+    // provider's 10 s connect + 300 s read.
+    expect(COMMAND_CEILING_MS).toBeGreaterThan(60_000 + 30_000 + 60_000 + 100_000)
+    expect(COMMAND_CEILING_MS).toBeGreaterThan(10_000 + 300_000)
   })
 })
 

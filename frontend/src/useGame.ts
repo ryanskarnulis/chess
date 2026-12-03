@@ -46,9 +46,6 @@ import {
 // A brief outage should heal quickly without hammering a restarting backend.
 // Successful opens reset the sequence; repeated connection failures climb to
 // a fixed ceiling: 1s, 2s, 4s, 8s, 10s, 10s …
-// A handed-off request is given this long to land before it is called failed
-// and offered again (#546); an ordinary command waits as long as the model does.
-export const HANDOFF_TIMEOUT_MS = 30_000
 const SOCKET_RETRY_BASE_MS = 1_000
 const SOCKET_RETRY_MAX_MS = 10_000
 
@@ -177,7 +174,7 @@ export interface UseGame {
   sendCommand: (text: string, interactionId?: string) => Promise<void>
   /**
    * Send what the conductor handed this page off with (#546): an ordinary
-   * command, labelled `handoff` in the trace and bounded in time. Resolves
+   * command, labelled `handoff` in the trace and bounded by the same ceiling as any command. Resolves
    * true once the backend ran the turn (or its first attempt did); false when
    * it did not (agent unavailable, model down, timed out, refused as stale) —
    * the caller keeps the request and offers a retry. `key` is the request's
@@ -784,7 +781,6 @@ export function useGame(): UseGame {
     (text: string, key: string) =>
       runCommand(text, undefined, {
         origin: 'handoff',
-        timeoutMs: HANDOFF_TIMEOUT_MS,
         idempotencyKey: key,
       }),
     [runCommand],

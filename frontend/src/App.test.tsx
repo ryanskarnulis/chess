@@ -2,7 +2,7 @@ import { StrictMode } from 'react'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
-import type { GameState } from './api'
+import { COMMAND_CEILING_MS, type GameState } from './api'
 import type { BoardProps } from './Board'
 
 vi.mock('./tts', () => ({ playText: vi.fn(), stopPlayback: vi.fn() }))
@@ -291,7 +291,7 @@ describe('conductor handoff (?intent=)', () => {
       outcomes = []
     })
 
-    it('treats a command that never answers as the same failure after 30 s', async () => {
+    it('treats a command that never answers as the same failure after the command ceiling', async () => {
       window.history.replaceState({}, '', '/?intent=play%20as%20black')
       commandsAnswer(
         (init) =>
@@ -303,7 +303,7 @@ describe('conductor handoff (?intent=)', () => {
       try {
         render(<App />)
         await act(async () => {
-          await vi.advanceTimersByTimeAsync(29_999)
+          await vi.advanceTimersByTimeAsync(COMMAND_CEILING_MS - 1)
         })
         expect(commandCalls()).toHaveLength(1)
         expect(screen.queryByRole('alert')).not.toBeInTheDocument()

@@ -2,7 +2,7 @@ import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useGame } from './useGame'
 import { stopPlayback } from './tts'
-import type { GameState, MoveResponse } from './api'
+import { COMMAND_CEILING_MS, type GameState, type MoveResponse } from './api'
 
 type GameHook = { current: ReturnType<typeof useGame> }
 
@@ -1310,6 +1310,15 @@ describe('useGame', () => {
     expect(result.current.agentThinking).toBe(false)
   })
 
+  // A command route that holds its request until the page aborts it.
+  const hangCommands = () =>
+    fetchMock.mockImplementation((url: string, init?: { signal?: AbortSignal }) =>
+      String(url).includes('/api/command')
+        ? new Promise((_resolve, reject) =>
+            init?.signal?.addEventListener('abort', () => reject(new Error('aborted'))),
+          )
+        : jsonResponse(state()),
+    )
   // --- the conductor's handoff (#546) ----------------------------------------
   //
   // Same road as a typed command, labelled and bounded, and it reports whether
@@ -1465,23 +1474,22 @@ describe('useGame', () => {
       await waitFor(() => expect(reportOrigins()).toEqual(['handoff', 'typed']))
     })
 
-    it('resolves false after 30 s without an answer, and not before', async () => {
+    it('resolves false at the command ceiling without an answer, and not before', async () => {
       const { result } = renderHook(() => useGame())
       await waitFor(() => expect(result.current.state).not.toBeNull())
       vi.useFakeTimers()
-      fetchMock.mockImplementation((url: string, init?: { signal?: AbortSignal }) =>
-        String(url).includes('/api/command')
-          ? new Promise((_resolve, reject) =>
-              init?.signal?.addEventListener('abort', () => reject(new Error('aborted'))),
-            )
-          : jsonResponse(state()),
-      )
+      hangCommands()
       let settled: boolean | null = null
       act(() => {
         void result.current.sendHandoff('play as black', 'k1').then((ran) => (settled = ran))
       })
+      // A cold model load (~100 s) is no longer a failure (#581).
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(29_999)
+        await vi.advanceTimersByTimeAsync(100_000)
+      })
+      expect(settled).toBeNull()
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(COMMAND_CEILING_MS - 100_000 - 1)
       })
       expect(settled).toBeNull()
       expect(result.current.agentThinking).toBe(true)
@@ -1491,6 +1499,85 @@ describe('useGame', () => {
       expect(settled).toBe(false)
       expect(result.current.agentThinking).toBe(false)
       expect(result.current.commentary).toBe('The agent is unavailable.')
+    })
+
+    it('answers a retry of a missed handoff from the first run, and speaks it (#553)', async () => {
+      const { playText } = await import('./tts')
+      vi.mocked(playText).mockClear()
+      const { result } = renderHook(() => useGame())
+      await waitFor(() => expect(result.current.state).not.toBeNull())
+      vi.useFakeTimers()
+      hangCommands()
+      act(() => {
+        void result.current.sendHandoff('play as black', 'k1')
+      })
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(COMMAND_CEILING_MS)
+      })
+      vi.useRealTimers()
+      fetchMock.mockImplementation((url: string) =>
+        String(url).includes('/api/command')
+          ? jsonResponse({
+              commentary: 'You are black. Your move after mine.',
+              tool_results: [],
+              state: state({ version: 5 }),
+              speak: true,
+              replayed: true,
+            })
+          : jsonResponse(state()),
+      )
+      let ran = false
+      await act(async () => {
+        ran = await result.current.sendHandoff('play as black', 'k1')
+      })
+      expect(ran).toBe(true)
+      const sent = fetchMock.mock.calls.filter(([url]) => String(url).includes('/api/command'))
+      const lastHeaders = sent[sent.length - 1][1].headers as Record<string, string>
+      expect(lastHeaders['Idempotency-Key']).toBe('k1')
+      expect(playText).toHaveBeenCalledWith(
+        'You are black. Your move after mine.',
+        expect.anything(),
+      )
+    })
+  })
+
+  // --- an ordinary command's ceiling (#581) -----------------------------
+
+  describe('an ordinary command that never answers', () => {
+    it('stops thinking at the ceiling, says so, and lets the player try again', async () => {
+      const { result } = renderHook(() => useGame())
+      await waitFor(() => expect(result.current.state).not.toBeNull())
+      vi.useFakeTimers()
+      hangCommands()
+      act(() => {
+        void result.current.sendCommand('play e4')
+      })
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(COMMAND_CEILING_MS - 1)
+      })
+      expect(result.current.agentThinking).toBe(true)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1)
+      })
+      expect(result.current.agentThinking).toBe(false)
+      expect(result.current.commentary).toBe('The agent is unavailable.')
+      // The next command goes out as normal and its answer is shown.
+      vi.useRealTimers()
+      fetchMock.mockImplementation((url: string) =>
+        String(url).includes('/api/command')
+          ? jsonResponse({
+              commentary: 'Good, e4.',
+              tool_results: [],
+              state: state({ version: 6 }),
+              speak: false,
+            })
+          : jsonResponse(state()),
+      )
+      await act(async () => {
+        await result.current.sendCommand('play e4')
+      })
+      expect(result.current.commentary).toBe('Good, e4.')
+      expect(result.current.agentThinking).toBe(false)
     })
   })
 
