@@ -109,7 +109,7 @@ from chessapp.command_keys import (
     MAX_IDEMPOTENCY_KEY_LENGTH,
     CommandKeys,
 )
-from chessapp.conversation import Recall
+from chessapp.conversation import HEARD_MISMATCH, Recall, cut_of
 from chessapp.coordinator import (
     ReplySettlement,
     TurnCoordinator,
@@ -251,6 +251,33 @@ def _header_id(value: str | None) -> str:
 MAX_COMMAND_LENGTH = 8_000
 
 
+# Bounds on the voice client's heard report (#575, conductor#77's): an hour of
+# audio, and a reply far longer than any spoken one.
+MAX_HEARD_MS = 3_600_000
+MAX_HEARD_CHARS = 100_000
+
+
+class HeardReport(BaseModel):
+    """How much of the last spoken reply the player heard before they spoke
+    over it (#575): the voice client's `Heard` (`frontend/src/tts.ts`), its
+    fields in snake case. Characters are the browser's (UTF-16 code units).
+    Offsets only: the reply's words come from the transcript, never from here."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    played_ms: Annotated[int, Field(ge=0, le=MAX_HEARD_MS)]
+    total_ms: Annotated[int, Field(ge=0, le=MAX_HEARD_MS)] | None = None
+    heard_chars: Annotated[int, Field(ge=0, le=MAX_HEARD_CHARS)] | None = None
+    total_chars: Annotated[int, Field(ge=0, le=MAX_HEARD_CHARS)]
+
+    @model_validator(mode="after")
+    def _within_the_reply(self) -> "HeardReport":
+        # The client rounds an estimate; a report is never worth a lost turn.
+        if self.heard_chars is not None and self.heard_chars > self.total_chars:
+            self.heard_chars = self.total_chars
+        return self
+
+
 class CommandRequest(VersionedRequest):
     # One command is what the planner and the narrator both carry into their
     # prompts, so an unbounded one is an unbounded prompt (#288). Refused 422
@@ -270,6 +297,10 @@ class CommandRequest(VersionedRequest):
     # file readers group by. It is a measurement label and nothing more: the
     # turn runs as the panel's, with the panel's conversation and no extra say.
     origin: Literal["panel", "handoff"] = "panel"
+    # The player spoke over the last reply (#575): how much of it they heard.
+    # Sent with a spoken command only, for this turn only; absent is the old
+    # behaviour exactly.
+    heard: HeardReport | None = None
 
 
 class SpeakRequest(BaseModel):
@@ -2187,6 +2218,7 @@ def create_app(
                     or _remembered_facts(
                         beats.changes, beats.engine_reply, ctx.session
                     ),
+                    shown=commentary,
                 )
                 asked_about.update(
                     _settle_question(
@@ -2754,7 +2786,13 @@ def create_app(
             )
             fields.setdefault("serving", _serving())
             _attach_mover(fields)
-            tracer.record(turn_record(**fields))
+            # The heard report (#575) is chess's own field, so it goes on
+            # beside the vendored record rather than through it.
+            heard = fields.pop("heard", None)
+            record = turn_record(**fields)
+            if heard is not None:
+                record["heard"] = heard
+            tracer.record(record)
         except Exception:
             logger.warning("trace_failed", exc_info=True)
 
@@ -2819,6 +2857,8 @@ def create_app(
         origin: str,
         interaction_id: str = "",
         trace_origin: str | None = None,
+        heard: HeardReport | None = None,
+        shown: str | None = None,
     ) -> CommandOutcome:
         """The single pipeline: user string → brain's tool loop → new state,
         against the one game session.
@@ -2875,6 +2915,13 @@ def create_app(
         arms with the conversation the player is being asked in. The same
         string is what the confirmation branch below answers with, so a "yes"
         settles the question *this* thread was asked and no other's (#281).
+
+        **A reply the player spoke over** (#575). `heard` is the voice
+        client's report of how much of the last reply played before the
+        player cut in, and `shown` that reply as the player got it, which the
+        report's offsets count. The brain route tells both phases under the
+        last exchange (`conversation.cut_off_line`); the deterministic routes
+        never read it. The trace record keeps the report and what came of it.
         """
         assert brain is not None  # the caller guards; documents the invariant
         # Under `_mutation` in the caller, so this is the one interaction
@@ -2887,6 +2934,18 @@ def create_app(
         # The conversation as the caller keeps it, every text turn, read by
         # both phases as data rather than chat (#372, `_earlier`).
         earlier = _earlier(conversation)
+        # Where the player cut the last reply off, if they did (#575), and the
+        # trace's note of it: `shown` once a model phase is told, `unused` on
+        # a route that never asks one, or why the report could not be placed.
+        cut = None
+        heard_trace: dict[str, Any] | None = None
+        if heard is not None:
+            cut, dropped = (
+                cut_of(shown, earlier.last[1], heard.heard_chars, heard.total_chars)
+                if earlier.last is not None
+                else (None, HEARD_MISMATCH)
+            )
+            heard_trace = {**heard.model_dump(), "status": dropped or "unused"}
         if not conversation:
             # This conversation's first command: what "where we started" means.
             ctx.opening_difficulty[origin] = current_difficulty(ctx.settings)
@@ -2990,6 +3049,8 @@ def create_app(
                 "fen_before": before["fen"],
                 "clarification": _question_trace(question, expired),
             }
+            if heard_trace is not None:
+                traced["heard"] = heard_trace
             # The candidates of a question this turn asked (`clarify` handoff).
             asked: tuple[str, ...] = ()
             try:
@@ -3184,9 +3245,13 @@ def create_app(
                             cost = cost.plus(_ModelCost.of(narration, PHASE_NARRATOR))
                 else:
                     route = ROUTE_BRAIN
+                    if cut is not None and heard_trace is not None:
+                        heard_trace["status"] = "shown"
                     response = await _offloop(
                         functools.partial(
-                            brain.get_agent_response, earlier=earlier, gathered=notes
+                            brain.get_agent_response,
+                            earlier=earlier.with_cut(cut),
+                            gathered=notes,
                         ),
                         planner_state(
                             before,
@@ -3648,11 +3713,16 @@ def create_app(
                 origin=PANEL_ORIGIN,
                 interaction_id=request.interaction_id or "",
                 trace_origin=request.origin,
+                heard=request.heard,
+                shown=ctx.transcript.shown(),
             )
             # Record on the context, not a captured reference: resume_game may
             # have just swapped in the saved game's transcript, and this turn
-            # belongs to that thread.
-            ctx.transcript.record(request.text, outcome.memory)
+            # belongs to that thread. `shown` is what a heard report on the
+            # next command counts (#575).
+            ctx.transcript.record(
+                request.text, outcome.memory, shown=outcome.commentary
+            )
             if outcome.commentary:
                 _publish_reply(outcome.commentary)
         _publish_settings()

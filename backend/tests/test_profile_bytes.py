@@ -28,6 +28,13 @@ import httpx
 import pytest
 
 from chessapp.app import DEFAULT_MODEL
+from chessapp.conversation import (
+    NARRATOR_REPLY_LABEL,
+    PLANNER_REPLY_LABEL,
+    Cut,
+    Recall,
+    cut_off_line,
+)
 from chessapp.game import GameSession
 from chessapp.llama_brain import create_llama_brain
 from chessapp.profiles import (
@@ -106,7 +113,9 @@ class _Server:
         return _tool_call("make_move", {"move": "e4", "source": "said_the_move"})
 
 
-def _requests(model: str, profile: ModelProfile | None = None) -> list[str]:
+def _requests(
+    model: str, profile: ModelProfile | None = None, earlier: Recall | None = None
+) -> list[str]:
     server = _Server()
     client = httpx.Client(transport=httpx.MockTransport(server))
     ctx = ToolContext(session=GameSession(), engine=FakeEngine())
@@ -120,9 +129,13 @@ def _requests(model: str, profile: ModelProfile | None = None) -> list[str]:
             "http://llm.test/v1", model, client=client, profile=profile
         ),
     )
-    brain.get_agent_response(_BOARD, "play e4")
-    brain.get_agent_response(_BOARD, "how am I doing")
-    brain.narrate(_BOARD, [{"name": "make_move", "result": {"ok": True, "san": "e4"}}])
+    brain.get_agent_response(_BOARD, "play e4", earlier=earlier)
+    brain.get_agent_response(_BOARD, "how am I doing", earlier=earlier)
+    brain.narrate(
+        _BOARD,
+        [{"name": "make_move", "result": {"ok": True, "san": "e4"}}],
+        earlier=earlier,
+    )
     brain.read_answer("Start a new game?", "yes")
     assert set(server.paths) == {"/v1/chat/completions"}
     return server.bodies
@@ -198,3 +211,33 @@ def test_a_planner_effort_is_sent_on_planner_calls_only():
         assert [k.get("reasoning_effort") for k in planner] == [effort] * len(planner)
         assert all("reasoning_effort" not in k for k in words)
         assert any(k["enable_thinking"] for k in words)  # the analysis words
+
+
+def test_a_heard_report_changes_only_the_last_exchange():
+    """#575 at the wire: a reply the player spoke over adds one line under the
+    last exchange's reply, in the planner's and the narrator's requests alike,
+    and moves no other byte. With no report the requests are the pinned ones
+    (the test above), whatever the Recall holds."""
+    reply = "Knight out, castle short. Then I push d5."
+    recall = Recall.of(
+        [
+            {"role": "user", "content": "what's your plan?"},
+            {"role": "assistant", "content": reply},
+        ],
+        [],
+    )
+    cut = Cut(reply.index("Then"))
+    plain = _requests(DEFAULT_MODEL, earlier=recall)
+    told = _requests(DEFAULT_MODEL, earlier=recall.with_cut(cut))
+    line = json.dumps("\n" + cut_off_line(reply, cut))[1:-1]
+    seen = set()
+    for before, after in zip(plain, told, strict=True):
+        for label in (PLANNER_REPLY_LABEL, NARRATOR_REPLY_LABEL):
+            said = json.dumps(f'{label}: "{reply}"')[1:-1]
+            if said in before:
+                seen.add(label)
+                before = before.replace(said, said + line)
+        assert after == before
+    # Both phases read it, so both were shown the line.
+    assert seen == {PLANNER_REPLY_LABEL, NARRATOR_REPLY_LABEL}
+    assert plain != told

@@ -35,11 +35,13 @@ import json
 from typing import Any
 
 import pytest
+from fastapi.testclient import TestClient
 
 import test_agent_evals
 from chessapp.api import STUCK_REPLY
-from chessapp.brain import PHASE_NARRATOR, PHASE_PLANNER
+from chessapp.brain import PHASE_NARRATOR, PHASE_PLANNER, AgentResponse
 from chessapp.context_capture import model_phase
+from chessapp.conversation import CUT_OFF_PREFIX, PLANNER_REPLY_LABEL
 from chessapp.fastparse import parse_confirmation, parse_resign
 from chessapp.game import GameSession
 from chessapp.provider import ChatResult
@@ -55,10 +57,14 @@ from evalstats_app import (
     split_latencies,
     split_tokens,
 )
-from fakes import CountingProvider, FakeEngine, ModelCall
+from fakes import CountingProvider, FakeEngine, ModelCall, ScriptedBrain, scripted_app
 from test_agent_evals import (
     _BLOCK_RUNS,
     _BOARD_TOOLS,
+    _CUT_OFF_HEARD,
+    _CUT_OFF_REPLY,
+    _CUT_OFF_UNHEARD,
+    _CUT_OFF_UTTERANCE,
     _FREEFORM_ANSWERS,
     _LIVE_FEN,
     _RESIGN_LITERAL,
@@ -70,6 +76,9 @@ from test_agent_evals import (
     _assert_reached_narrator,
     _assert_route,
     _CollectingTracer,
+    _cut_off_check,
+    _cut_off_runner,
+    _cut_off_setup,
     _expect_san,
     _measured,
     _pass_rate,
@@ -1291,3 +1300,58 @@ def test_a_planner_that_thinks_by_profile_is_not_thinking_unbidden(monkeypatch):
     assert not _unbidden(planner)
     assert _unbidden(narrator)
     assert not _unbidden(ModelCall(thinking=False, seconds=1.0, phase=PHASE_NARRATOR))
+
+
+# --- cut_off_reply_is_finished (#575): everything but the model ---------------
+
+
+def _cut_off_app(*replies: str) -> tuple[EvalApp, ScriptedBrain]:
+    """The scenario's setup on a scripted brain: the real app and pipeline,
+    so the heard report travels the road it does on the GPU."""
+    tracer = _CollectingTracer()
+    brain = ScriptedBrain(*(AgentResponse(text=reply) for reply in replies))
+    ctx = ToolContext(session=GameSession(), engine=FakeEngine())
+    app, _ = scripted_app(ctx, brain=brain, tracer=tracer)
+    provider = CountingProvider(inner=None)
+    eval_app = EvalApp(
+        client=TestClient(app), ctx=ctx, provider=provider, tracer=tracer
+    )
+    _cut_off_setup(eval_app)
+    return eval_app, brain
+
+
+def test_the_cut_off_report_reaches_both_phases_as_the_rest_unheard() -> None:
+    app, brain = _cut_off_app("After castling I push d5, bro.")
+    run = _cut_off_runner(app, "cut_off_reply_is_finished[harness]", _CUT_OFF_UTTERANCE)
+    assert run.status_code == 200 and run.route == ROUTE_BRAIN
+    [earlier] = brain.earlier
+    assert earlier.last == ("what's your plan here?", _CUT_OFF_REPLY)
+    assert earlier.render(PLANNER_REPLY_LABEL).split("\n")[-1] == (
+        f'{CUT_OFF_PREFIX}. They heard up to "{_CUT_OFF_HEARD.strip()}" and not '
+        f'the rest (not heard: "{_CUT_OFF_UNHEARD}").'
+    )
+    # And a reply that covers the rest passes the scenario's check.
+    _cut_off_check(app, run.assistant)
+
+
+@pytest.mark.parametrize(
+    "reply",
+    ["That was the whole plan, bro.", "Like I said, d5 next."],
+    ids=["rest_missing", "treated_as_said"],
+)
+def test_the_cut_off_check_fails_a_reply_that_does_not_finish(reply: str) -> None:
+    app, _ = _cut_off_app(reply)
+    run = _cut_off_runner(app, "cut_off_reply_is_finished[harness]", _CUT_OFF_UTTERANCE)
+    with pytest.raises(AssertionError):
+        _cut_off_check(app, run.assistant)
+
+
+def test_the_cut_off_check_is_a_harness_error_when_the_report_never_landed() -> None:
+    """Sent without the report, the phases were never told: not a model miss."""
+    app, _ = _cut_off_app("d5 next.")
+    run = test_agent_evals._run(app, "x", _CUT_OFF_UTTERANCE)
+    with pytest.raises(RuntimeError, match="not shown"):
+        _cut_off_check(app, run.assistant)
+    assert classify(status_code=200, stop_reason="completed", error=RuntimeError()) is (
+        Outcome.HARNESS
+    )

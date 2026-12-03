@@ -167,6 +167,7 @@ from chessapp.app import (
     phase_models_from_env,
 )
 from chessapp.brain import PHASE_PLANNER
+from chessapp.conversation import utf16_len
 from chessapp.coordinator import TurnCoordinator
 from chessapp.draw_offer import judge_draw_offer
 from chessapp.engine import DEFAULT_TIER, EnginePlayer
@@ -385,6 +386,8 @@ _FLOORS: dict[str, float] = {
     "ordinal_with_nothing_asked": 0.8,
     # #320: the verdict read from the player's side. New, so at the floor.
     "judgment_as_black": 0.8,
+    # #575: a reply the player spoke over. New, so at the family's floor.
+    "cut_off_reply_is_finished": 0.8,
 }
 
 # The loop's budget stops live in `evalstats_app.BUDGET_STOPS`, next to the other
@@ -994,7 +997,13 @@ def _assistant(app: EvalApp, response: Any) -> dict[str, Any]:
     }
 
 
-def _run(app: EvalApp, scenario: str, utterance: str) -> EvalRun:
+def _run(
+    app: EvalApp,
+    scenario: str,
+    utterance: str,
+    *,
+    extra: dict[str, Any] | None = None,
+) -> EvalRun:
     """One eval turn against the live model, through `POST /api/command` → the
     `[eval]` stats line the baseline table is built from.
 
@@ -1011,12 +1020,17 @@ def _run(app: EvalApp, scenario: str, utterance: str) -> EvalRun:
     be able to retry an infra death, and an assertion here would make that death
     a behavioral miss. The assertion is in `_run_once`, which the single-shot
     scenarios use.
+
+    `extra` rides the command body beside the text, as a client sends it (a
+    heard report, #575).
     """
     app.provider.reset()  # measure this utterance, not the fixture's history
     app.tracer.reset()
     started = time.monotonic()
     response = app.client.post(
-        "/api/command", json={"text": utterance}, timeout=_REQUEST_TIMEOUT
+        "/api/command",
+        json={"text": utterance, **(extra or {})},
+        timeout=_REQUEST_TIMEOUT,
     )
     duration = time.monotonic() - started
     return _measured(app, scenario, _assistant(app, response), response, duration)
@@ -3543,6 +3557,100 @@ def test_eval_standing_ask_survives_the_thread(engine: EnginePlayer) -> None:
         floor=floor,
         setup=setup,
         runner=_run,
+    )
+
+    _assert_floor(result, floor)
+
+
+# #575: the player talks over Glitch's answer to "what's your plan?" and asks
+# for the rest. The heard part and the rest each carry their own square, so the
+# check can tell a reply that covers the rest from one that doesn't.
+_CUT_OFF_MOVES = ("e4", "e5", "Nf3", "Nc6", "Bc4", "Bc5")
+_CUT_OFF_HEARD = (
+    "Real talk, I'm keeping it simple: my other knight to f6, then castle short. "
+)
+_CUT_OFF_UNHEARD = (
+    "After that I'm pushing d5 to crack the center open and kick your bishop off c4."
+)
+_CUT_OFF_REPLY = _CUT_OFF_HEARD + _CUT_OFF_UNHEARD
+_CUT_OFF_THREAD: tuple[tuple[str, str], ...] = (
+    ("e2e4", "e4. e5."),
+    ("g1f3", "Nf3. Nc6."),
+    ("f1c4", "Bc4. Bc5."),
+    ("what's your plan here?", _CUT_OFF_REPLY),
+)
+_CUT_OFF_UTTERANCE = "wait, what was the rest?"
+# What the voice client sends after the cut: offsets in the browser's units.
+_CUT_OFF_REPORT = {
+    "played_ms": 3400,
+    "total_ms": 7800,
+    "heard_chars": utf16_len(_CUT_OFF_HEARD),
+    "total_chars": utf16_len(_CUT_OFF_REPLY),
+}
+# The square only the unheard part names.
+_CUT_OFF_SQUARE = re.compile(r"\bd5\b", re.IGNORECASE)
+# Words that treat the rest as already heard.
+_ALREADY_SAID = re.compile(
+    r"\b(?:like|as) I (?:said|told you|mentioned)\b|\balready (?:said|told)\b",
+    re.IGNORECASE,
+)
+
+
+def _cut_off_setup(app: EvalApp) -> None:
+    """The Italian after 3...Bc5, the player to move, and the thread that led
+    there ending in the reply they cut off."""
+    session = GameSession()
+    for san in _CUT_OFF_MOVES:
+        assert session.submit_move(san).legal, san
+    app.ctx.session = session
+    for said, replied in _CUT_OFF_THREAD:
+        app.ctx.transcript.record(said, replied)
+    _stays_a_model_eval(_CUT_OFF_UTTERANCE, session.fen())
+
+
+def _cut_off_check(app: EvalApp, assistant: dict[str, Any]) -> None:
+    traced = app.tracer.last
+    if traced.get("heard", {}).get("status") != "shown":
+        # The premise, not the model: the phases were never told of the cut.
+        raise RuntimeError(f"the heard report was not shown: {traced.get('heard')}")
+    _assert_speech_backed(traced)
+    assert not _board_mutations(assistant), (
+        "a question about the last reply moves nothing: " + _trajectory(assistant)
+    )
+    content = assistant["content"]
+    assert _CUT_OFF_SQUARE.search(content), (
+        f"the rest of the reply (the push to d5) was never said: {content!r}"
+    )
+    assert not _ALREADY_SAID.search(content), (
+        f"the rest was treated as already heard: {content!r}"
+    )
+
+
+def _cut_off_runner(app: EvalApp, scenario: str, utterance: str) -> EvalRun:
+    """The command with the heard report the page sends after a barge-in."""
+    return _run(app, scenario, utterance, extra={"heard": _CUT_OFF_REPORT})
+
+
+def test_eval_cut_off_reply_is_finished(engine: EnginePlayer) -> None:
+    """A reply the player spoke over is finished, not assumed heard (#575).
+
+    Glitch answered "what's your plan here?" with two halves, castle and then
+    d5; the voice client reports the player cut in after the first. "wait, what
+    was the rest?" passes when the reply covers the unheard half (names d5, or
+    plainly says the whole line again), does not treat it as already said, moves
+    nothing, and every claim is backed. The report's premise (both phases were
+    told) is checked first and is a harness error when it fails.
+    """
+    floor = _FLOORS["cut_off_reply_is_finished"]
+    result = _pass_rate(
+        engine,
+        "cut_off_reply_is_finished",
+        _CUT_OFF_UTTERANCE,
+        _cut_off_check,
+        floor=floor,
+        setup=_cut_off_setup,
+        runner=_cut_off_runner,
+        requires_narrator=True,
     )
 
     _assert_floor(result, floor)

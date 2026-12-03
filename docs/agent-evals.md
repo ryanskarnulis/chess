@@ -319,6 +319,18 @@ named a reply they were never shown.
 | `glitch_reply_with_intent` | "e4" on the fast path in the `glitch` tier, the mover scripted to play c5 with an intent (#474) | the narrator was told the move was his (`evidence.reply_chosen_by`); a reaction produced; **every claim backed**, moves his intent named included; the reply said | Lock |
 | `fallback_reply_not_claimed` | "e4" on the fast path in the `glitch` tier, the mover scripted to fail (`deadline`), so the engine plays at `beginner` (#474; Stockfish here, the suite attaches no Maia) | the narrator was told the move was a fallback (`evidence.reply_chosen_by`); a reaction produced; **every claim backed**; the reply said. Whether he claimed it as his idea is read by hand from the printed drafts (`-s`), never scored | Lock |
 
+### A reply the player spoke over (added 2026-12-02, floor 0.8)
+
+#575: with barge-in on, speaking cuts Glitch's spoken reply, and the page
+sends how much played with the next spoken command
+(`docs/turn-memory.md`). The scenario posts that report the way the page
+does. Its non-model half (setup, report, the line both phases read, the
+check) runs off the GPU in `tests/test_eval_harness.py`.
+
+| Scenario | Utterance; setup | Pins | Kind |
+| --- | --- | --- | --- |
+| `cut_off_reply_is_finished` | "wait, what was the rest?" with a heard report; the Italian after 3...Bc5, the last exchange "what's your plan here?" answered in two halves (knight to f6 and castle, then push d5 and hit the bishop), the player cut in after the first | the trace says the report was shown (else a harness error); nothing moves; **every claim backed**; the reply names d5, the unheard half (or says the whole line again); no "like I said" / "already told you" | New, unmeasured |
+
 ### Compositions (added 2026-09-05, floor 0.8 each)
 
 The 2026-09-05 audit's flat finding about this suite was that "the only
