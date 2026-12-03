@@ -1160,6 +1160,27 @@ describe('useGame', () => {
     expect(result.current.revision).toBe(revisionBefore)
   })
 
+  it('sends the heard report with the spoken command it came with, and never after (#575)', async () => {
+    const { result } = renderHook(() => useGame())
+    await waitFor(() => expect(result.current.state).not.toBeNull())
+    const heard = { playedMs: 1500, totalMs: 6000, heardChars: 20, totalChars: 80 }
+    await act(async () => {
+      await result.current.sendCommand('wait, what was the rest?', 'abcabcabcabc', heard)
+    })
+    await act(async () => {
+      await result.current.sendCommand('play e4')
+    })
+    const bodies = fetchMock.mock.calls
+      .filter(([url]) => String(url).includes('/api/command'))
+      .map(([, init]) => JSON.parse(String(init.body)))
+    expect(bodies[0]).toMatchObject({
+      text: 'wait, what was the rest?',
+      interaction_id: 'abcabcabcabc',
+      heard: { played_ms: 1500, total_ms: 6000, heard_chars: 20, total_chars: 80 },
+    })
+    expect(bodies[1]).not.toHaveProperty('heard')
+  })
+
   it('reports the interaction: board frames before the reply, then the voiced end (#317)', async () => {
     const { result } = renderHook(() => useGame())
     await waitFor(() => expect(result.current.state).not.toBeNull())

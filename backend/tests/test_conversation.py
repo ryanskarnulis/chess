@@ -11,13 +11,23 @@ game keeps its conversational thread.
 import pytest
 
 from chessapp.conversation import (
+    CUT_OFF_PREFIX,
     DEFAULT_WINDOW_TURNS,
+    HEARD_MISMATCH,
+    HEARD_NO_WORDS,
+    HEARD_TAIL_CHARS,
     NARRATOR_REPLY_LABEL,
     PLANNER_REPLY_LABEL,
+    UNHEARD_CHARS,
+    Cut,
     Recall,
     Transcript,
+    cut_of,
     last_exchange,
     player_requests,
+    split_heard,
+    utf16_index,
+    utf16_len,
 )
 
 
@@ -150,3 +160,139 @@ def test_a_long_request_is_cut_on_a_word_boundary_and_whitespace_collapsed():
     messages = _turns((long, "ok"), ("next", "ok"))
     [kept] = player_requests(messages)
     assert len(kept) <= 161 and kept.endswith("…") and "  " not in kept
+
+
+# --- a reply the player spoke over (#575) ----------------------------------------
+
+_REPLY = (
+    "Keeping it simple: knight out, castle short. Then I push d5 and hit your bishop."
+)
+_CUT = _REPLY.index("Then")
+
+
+def _exchange(reply: str = _REPLY, cut: Cut | None = None) -> str:
+    recall = Recall.of(_turns(("what's your plan?", reply)), []).with_cut(cut)
+    return recall.render("You said").split("\n\n")[-1]
+
+
+def test_the_shown_reply_is_kept_for_the_next_turn_and_never_saved():
+    transcript = Transcript()
+    assert transcript.shown() is None
+    transcript.record("e4", "Sharp.")
+    assert transcript.shown() == "Sharp."
+    transcript.record("e4", "Sharp.", shown="Sharp.\n\nI play e5.")
+    assert transcript.shown() == "Sharp.\n\nI play e5."
+    # The save holds the remembered words alone, and a resume knows no reply.
+    assert transcript.to_dict()[-1] == {"role": "assistant", "content": "Sharp."}
+    assert Transcript.from_dict(transcript.to_dict()).shown() is None
+
+
+def test_utf16_counts_an_emoji_as_two_and_an_accent_as_one():
+    text = "é😀x"
+    assert utf16_len(text) == 4
+    # Unit 2 is inside the emoji's surrogate pair: it counts as past it.
+    assert [utf16_index(text, units) for units in range(6)] == [0, 1, 2, 2, 3, 3]
+    assert utf16_index(text, 99) == len(text)
+
+
+def test_a_report_that_is_not_about_the_reply_tells_nothing():
+    assert cut_of(None, "Sharp.", 3, 6) == (None, HEARD_MISMATCH)
+    assert cut_of("Sharp.", "Sharp.", 3, 7) == (None, HEARD_MISMATCH)
+    # A turn the app spoke for: his remembered words are not what was spoken.
+    assert cut_of("Say that again?", "", 3, 15) == (None, HEARD_NO_WORDS)
+    assert cut_of("Say that again?", "e4. e5.", 3, 15) == (None, HEARD_NO_WORDS)
+
+
+def test_the_offsets_land_on_his_words_when_the_app_spoke_around_them():
+    words = "Bold."
+    assert cut_of(words, words, 2, 5) == (Cut(2), "")
+    assert cut_of(words, words, None, 5) == (Cut(None), "")
+    # A line of the app's after his words: a cut in it heard all of his.
+    after = f"{words}\n\nMy engine dropped out."
+    assert cut_of(after, words, utf16_len(after) - 3, utf16_len(after)) == (
+        Cut(len(words)),
+        "",
+    )
+    # And one before them: a cut in it heard none of his.
+    before = f"Lost my train of thought.\n\n{words}"
+    assert cut_of(before, words, 4, utf16_len(before)) == (Cut(0), "")
+    assert cut_of(before, words, utf16_len(before) - 2, utf16_len(before)) == (
+        Cut(len(words) - 2),
+        "",
+    )
+
+
+def test_the_offsets_are_the_browsers_utf16_units():
+    reply = "😀😀 Nice. Then 😀 d5."
+    heard_to = reply.index("Then")
+    units = utf16_len(reply[:heard_to])
+    assert units == heard_to + 2  # two emoji before it, an extra unit each
+    cut, _ = cut_of(reply, reply, units, utf16_len(reply))
+    assert cut == Cut(heard_to)
+    assert split_heard(reply, cut.heard) == ("😀😀 Nice.", "Then 😀 d5.")
+
+
+def test_a_half_heard_word_counts_as_not_heard():
+    assert split_heard("castle short now", 9) == ("castle", "short now")
+    assert split_heard("castle short now", 7) == ("castle", "short now")
+    assert split_heard("castle", 3) == ("", "castle")
+    assert split_heard("castle\nshort", 9) == ("castle", "short")
+
+
+def test_a_reply_never_cut_off_reads_exactly_as_before():
+    assert _exchange() == (
+        'The last exchange:\nThe player said: "what\'s your plan?"\n'
+        f'You said: "{_REPLY}"'
+    )
+    assert (
+        _exchange(cut=None)
+        == Recall.of(_turns(("what's your plan?", _REPLY)), [])
+        .render("You said")
+        .split("\n\n")[-1]
+    )
+
+
+def test_part_heard_says_up_to_where_and_quotes_the_rest():
+    assert _exchange(cut=Cut(_CUT)).split("\n")[-1] == (
+        f"{CUT_OFF_PREFIX}. They heard up to "
+        '"Keeping it simple: knight out, castle short." and not the rest '
+        '(not heard: "Then I push d5 and hit your bishop.").'
+    )
+
+
+def test_none_heard_says_so_and_quotes_it_all():
+    assert _exchange(cut=Cut(0)).split("\n")[-1] == (
+        f"{CUT_OFF_PREFIX} before any of it played; they heard none of it "
+        f'(not heard: "{_REPLY}").'
+    )
+
+
+def test_all_heard_and_unknown_say_so_without_quoting():
+    assert _exchange(cut=Cut(len(_REPLY))).split("\n")[-1] == (
+        f"{CUT_OFF_PREFIX} at its very end; they heard all of it."
+    )
+    assert _exchange(cut=Cut(None)).split("\n")[-1] == (
+        f"{CUT_OFF_PREFIX} partway; how much of it they heard is unknown."
+    )
+
+
+def test_the_line_follows_the_reply_in_each_phases_own_voice():
+    recall = Recall.of(_turns(("plan?", _REPLY)), []).with_cut(Cut(_CUT))
+    for label in (NARRATOR_REPLY_LABEL, PLANNER_REPLY_LABEL):
+        lines = recall.render(label).split("\n")
+        assert lines[-2] == f'{label}: "{_REPLY}"'
+        assert lines[-1].startswith(CUT_OFF_PREFIX)
+
+
+def test_the_quotes_are_capped():
+    reply = "word " * 100 + "| " + "rest " * 100
+    cut = Cut(reply.index("|"))
+    line = _exchange(reply, cut).split("\n")[-1]
+    heard = line.split('up to "', 1)[1].split('" and not', 1)[0]
+    unheard = line.split('not heard: "', 1)[1].removesuffix('").')
+    assert heard.startswith("…") and len(heard) == HEARD_TAIL_CHARS
+    assert unheard.endswith("…") and len(unheard) == UNHEARD_CHARS
+
+
+def test_a_reply_of_nothing_has_nothing_to_cut():
+    assert _exchange("", Cut(0)).endswith("You said: nothing.")

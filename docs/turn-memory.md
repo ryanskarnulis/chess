@@ -25,6 +25,11 @@ board and the command) and at the head of the narrator's brief:
    other one" and "undo that" point at. The reply is labelled as words, not a
    record: "Glitch said then (his words, not a record)" to the planner, "What
    you said then (your words, not a record)" to the narrator.
+   When the player spoke over that reply (barge-in, #575), one more line
+   says how much of it they heard: "The player spoke over that reply and cut
+   it off. They heard up to "…" and not the rest (not heard: "…")", or that
+   they heard none, all, or an unknown amount. See "A reply the player spoke
+   over" below.
 
 Then the state block, fresh every turn, `open_question` included. Since
 #373 it also names the opening (`opening`: the deepest book position the line
@@ -64,6 +69,31 @@ measured failure mode (self-poisoning; `long_capture[poisoned]`).
   deterministic move confirmation) or nothing, which the last exchange shows
   as "said nothing". Carriers: `api.CommandOutcome.memory`,
   `StoredMessage.memory`.
+
+## A reply the player spoke over (#575)
+
+With talk-over-replies on, speaking cuts Glitch's spoken reply. The voice
+client (`tts.ts` `takeHeard()`) reports how much played, and the page sends
+it as `heard` with the next spoken command only (`played_ms`, `total_ms`,
+`heard_chars`, `total_chars`; characters are the browser's UTF-16 units).
+Typed commands never carry one. Ported from conductor#77.
+
+- **Offsets only.** The words come from the transcript. `Transcript` keeps
+  the latest reply as the player got it (`shown`, never saved), and a report
+  whose `total_chars` is not that reply's length is dropped. The remembered
+  reply is Glitch's own words, which sit inside what was shown (the app's
+  lines go around them), so the offset is moved onto his words: a cut in an
+  app line before them heard none of his, after them all of his. A reply with
+  none of his words in it gets no line.
+- **The brain route only.** Planner and narrator both read it, under the
+  last exchange (`conversation.cut_off_line`; heard tail capped at 80
+  characters, the unheard rest at 240). The fast path, the resign route and a
+  confirmation never read it.
+- **This turn only, and traced.** It is not remembered. The turn record's
+  `heard` field keeps the report and its `status`: `shown`, `unused` (a route
+  that asks no model), `mismatch` or `no_words`.
+- No report means the same bytes as before (`tests/test_profile_bytes.py`).
+  The eval scenario is `cut_off_reply_is_finished` (`docs/agent-evals.md`).
 
 ## An open question is not memory's job
 
