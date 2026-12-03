@@ -17,6 +17,15 @@ vi.mock('./vad', () => ({ createVad: vi.fn() }))
 // push-to-talk fallback tests drive record → stop → transcribe → submit
 // without a browser.
 
+/** The transcribe request: the mic asks /api/voice/status first (speech#14). */
+function transcribeCall() {
+  const call = (fetch as ReturnType<typeof vi.fn>).mock.calls.find(
+    ([url]) => url === '/api/voice/transcribe',
+  )
+  if (!call) throw new Error('no /api/voice/transcribe call')
+  return call
+}
+
 class FakeMediaRecorder {
   static instances: FakeMediaRecorder[] = []
   mimeType = 'audio/webm'
@@ -128,7 +137,7 @@ describe('MicButton (hands-free conversation mode)', () => {
     speak()
     expect(beginUtterance).toHaveBeenCalledTimes(1)
     await waitFor(() => expect(onTranscript).toHaveBeenCalledWith('pawn to e4', 'a1b2c3d4e5f6'))
-    const [, init] = (fetch as ReturnType<typeof vi.fn>).mock.calls[0]
+    const [, init] = transcribeCall()
     expect(init.headers).toMatchObject({ 'X-Interaction-Id': 'a1b2c3d4e5f6' })
   })
 
@@ -157,7 +166,7 @@ describe('MicButton (hands-free conversation mode)', () => {
     expect(fakeVad.pause).toHaveBeenCalled()
     await waitFor(() => expect(onTranscript).toHaveBeenCalledWith('pawn to e4', undefined))
 
-    const [url, init] = (fetch as ReturnType<typeof vi.fn>).mock.calls[0]
+    const [url, init] = transcribeCall()
     expect(url).toBe('/api/voice/transcribe')
     const clip = (init.body as FormData).get('audio') as File
     expect(clip.name).toBe('clip.wav')
@@ -476,7 +485,7 @@ describe('MicButton (push-to-talk fallback)', () => {
     await waitFor(() => expect(onTranscript).toHaveBeenCalledWith('pawn to e4', undefined))
     // The mic is released once the clip is captured.
     expect(fakeTrack.stop).toHaveBeenCalled()
-    const [url, init] = (fetch as ReturnType<typeof vi.fn>).mock.calls[0]
+    const [url, init] = transcribeCall()
     expect(url).toBe('/api/voice/transcribe')
     expect(init.body).toBeInstanceOf(FormData)
   })
