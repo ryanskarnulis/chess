@@ -179,7 +179,7 @@ ignored.
 `POST /api/command` takes an optional `Idempotency-Key` header (1–128
 characters, #553). The page sends one
 key per conductor handoff, kept in the URL beside the intent
-(`intent_key`), so a retry after the 30 s timeout, a Retry tap or a reload
+(`intent_key`), so a retry after the page's 330 s ceiling, a Retry tap or a reload
 sends the same one. The key is checked before the mutation lock and bound to
 the words and `origin` it first came with:
 

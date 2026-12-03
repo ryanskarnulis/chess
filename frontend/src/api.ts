@@ -448,6 +448,31 @@ export interface CommandResponse {
 }
 
 /**
+ * How long the page waits for one turn before calling it lost (#581): above the
+ * backend's worst case, so a healthy turn is never cut and a hung one cannot
+ * leave Glitch "thinking" for ever. The backend's own budgets, read off
+ * `llama_brain.py`, `deadline.py` and `provider.py`:
+ *
+ *   planning clock   60 s, checked between round trips, never during one
+ *   + one round trip it cannot interrupt, held to ~30 s by the planner's token
+ *     cap (a cold llama-swap load, ~100 s, is paid inside the first round trip,
+ *     and that call is what runs the clock out)
+ *   + closing narration, up to `NARRATION_CEILING_S`   60 s
+ *   = about 190 s for a cold turn that runs the clock out and then narrates.
+ *
+ * The hard backstop is a provider that stops answering: connect 10 s plus a
+ * 300 s read timeout is 310 s before the turn turns that into words. 330 s
+ * clears that too, and matches project-command-center (330 s; conductor uses
+ * 300 s). Raise this whenever one of those budgets grows.
+ *
+ * The ceiling is the browser's patience, not a cancel: the backend may still
+ * finish the turn. A handoff therefore keeps its `Idempotency-Key` (#553), so
+ * offering it again after a miss is answered from the first run's reply rather
+ * than run a second time.
+ */
+export const COMMAND_CEILING_MS = 330_000
+
+/**
  * Send a free-form command to the agent. Never throws: returns its commentary
  * and state, the catch-up state from a stale 409, the current state when a
  * keyed command's first run never finished, or null when no turn came
@@ -474,14 +499,12 @@ export async function sendCommand(
     ...(interactionId ? { interaction_id: interactionId } : {}),
     ...(options.origin ? { origin: options.origin } : {}),
   }
-  // No ceiling unless asked for: a turn is allowed to take as long as the model
-  // does. A caller that cannot wait forever (the handoff, which holds a request
-  // the person made) names one, and a miss is null like any other turn that
-  // never came back. The timer covers reading the body too, so a reply that
-  // stalls half-way is the same miss rather than an empty "success".
+  // One outer ceiling for every turn, an ordinary command and a handoff alike
+  // (#581). A miss is null like any other turn that never came back. The timer
+  // covers reading the body too, so a reply that stalls half-way is the same
+  // miss rather than an empty "success".
   const controller = new AbortController()
-  const timer =
-    options.timeoutMs === undefined ? null : setTimeout(() => controller.abort(), options.timeoutMs)
+  const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? COMMAND_CEILING_MS)
   try {
     let res: Response
     try {
@@ -506,7 +529,7 @@ export async function sendCommand(
     }
     return data as CommandResponse
   } finally {
-    if (timer !== null) clearTimeout(timer)
+    clearTimeout(timer)
   }
 }
 
@@ -517,7 +540,7 @@ export type CommandOrigin = 'panel' | 'handoff'
 
 export interface CommandOptions {
   origin?: CommandOrigin
-  /** Give up on the turn after this long (ms). Absent: wait as long as it takes. */
+  /** Give up on the turn after this long (ms). Absent: `COMMAND_CEILING_MS`. */
   timeoutMs?: number
   /** Sent as `Idempotency-Key`: the same key on every retry of one request,
    * so a retry after a timeout or reload never runs it twice (#553). */
