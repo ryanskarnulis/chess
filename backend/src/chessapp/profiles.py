@@ -122,7 +122,7 @@ SPEC = ProfileSpec(
         ANSWER: PhaseSettings(max_tokens=16),
         # A thinking move choice: about 70 s at the 12B's and the 26B's
         # ~60 tok/s, inside the deadline. Starting values, not measured (#472).
-        MOVER: PhaseSettings(max_tokens=4096, thinking=True, deadline_s=90.0),
+        MOVER: PhaseSettings(max_tokens=4096, thinking=True),
     },
     # Beyond `max_tokens`. The order is the order `describe()` lists them in,
     # which the serving manifest and the trend scripts key on.

@@ -182,12 +182,13 @@ def test_a_profile_that_says_something_unknown_does_not_load(text):
 
 
 def test_a_mover_phase_has_its_own_cap_thinking_and_deadline():
-    # A profile with nothing to say about the mover thinks, with a deadline.
+    # A profile with nothing to say about the mover thinks, with no deadline
+    # (no time limit on a model since 2026-12-04).
     assert DEFAULT_PROFILE.phase(MOVER).thinking is True
-    assert DEFAULT_PROFILE.phase(MOVER).deadline_s == 90.0
+    assert DEFAULT_PROFILE.phase(MOVER).deadline_s is None
     left_out = parse_profile("p", "[phases.mover]\nmax_tokens = 512\n", "test")
     assert left_out.phase(MOVER).thinking is True
-    assert left_out.phase(MOVER).deadline_s == 90.0
+    assert left_out.phase(MOVER).deadline_s is None
     profile = parse_profile(
         "p",
         "[phases.mover]\nmax_tokens = 512\nthinking = false\ndeadline_s = 30\n",
@@ -205,7 +206,7 @@ def test_a_mover_phase_has_its_own_cap_thinking_and_deadline():
 def test_every_brain_says_how_it_moves(model):
     settings = load_profile(model).phase(MOVER)
     assert settings.thinking is True
-    assert settings.deadline_s is not None
+    assert settings.deadline_s is None
     assert settings.max_tokens > 0
 
 

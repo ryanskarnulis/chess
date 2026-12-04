@@ -222,7 +222,8 @@ _DEFAULT_MAX_CORRECTIONS = 2
 # the planning phase ends within about 90 s whatever the model does.
 _DEFAULT_MAX_TOOL_CALLS = 8
 _DEFAULT_MAX_ANALYSIS_CALLS = 3
-_DEFAULT_PLANNING_DEADLINE_S = 60.0
+# No planning clock (2026-12-04): `None` disables it.
+_DEFAULT_PLANNING_DEADLINE_S: float | None = None
 
 # The input budget: how large a prompt the brain will send (#288). A safety net,
 # not a tuning knob — llama-server runs a 131k context and the heaviest eval
@@ -249,7 +250,8 @@ _DEFAULT_PHASES = DEFAULT_PROFILE.phases
 # two cannot race. The planner sends none: it legitimately runs 30 s and more
 # with thinking on (`docs/agent-evals.md`), and its calls are the record of what
 # ran. The loop's own narration waits by the same policy, below.
-_NARRATE_TIMEOUT = 15.0
+# Superseded 2026-12-04: no time limit on a model, so `None`.
+_NARRATE_TIMEOUT: float | None = None
 
 # How far past a narration's budget the socket stays open, so the brain's own
 # deadline is always what fires first and the read timeout only frees the

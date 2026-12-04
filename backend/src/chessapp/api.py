@@ -1575,7 +1575,7 @@ def create_app(
     tracer: Tracer | None = None,
     coordinator: TurnCoordinator | None = None,
     progress: ProgressReporter | None = None,
-    reaction_budget: float = NARRATION_BUDGET_S,
+    reaction_budget: float | None = NARRATION_BUDGET_S,
     serving_identity: Callable[[], dict[str, str]] | None = None,
     brain_switch: BrainSwitch | None = None,
     searcher: Searcher | None = None,

@@ -76,6 +76,13 @@ def _mover(provider, profile=DEFAULT_PROFILE, clock=None) -> Mover:
     return Mover(provider, profile, clock=clock or _Clock())
 
 
+# No shipped profile has a mover deadline since 2026-12-04; the machinery is
+# tested on one that sets it.
+_WITH_DEADLINE = parse_profile(
+    "p", "[phases.mover]\nmax_tokens = 4096\ndeadline_s = 90\n", "t"
+)
+
+
 # --- the move --------------------------------------------------------------
 
 
@@ -259,7 +266,7 @@ def test_a_cut_off_that_spends_the_deadline_is_a_deadline_failure():
     clock = _Clock(step=50.0)
     provider = ScriptedProvider(_runaway(), _play("e5"))
     with pytest.raises(MoverFailed) as failed:
-        _mover(provider, clock=clock).choose(_after_e4())
+        _mover(provider, _WITH_DEADLINE, clock=clock).choose(_after_e4())
     assert failed.value.kind is MoverFailureKind.DEADLINE
     assert [a.verdict for a in failed.value.attempts] == [TRUNCATED]
     assert len(provider.calls) == 1
@@ -288,7 +295,7 @@ def test_a_dead_provider_is_a_failure():
 def test_each_call_gets_what_is_left_of_the_deadline():
     clock = _Clock(step=10.0)
     provider = ScriptedProvider(_play("Ke2"), _play("Ke7"), _play("e5"))
-    choice = _mover(provider, clock=clock).choose(_after_e4())
+    choice = _mover(provider, _WITH_DEADLINE, clock=clock).choose(_after_e4())
     assert choice.san == "e5"
     timeouts = [call["timeout"] for call in provider.calls]
     assert timeouts == sorted(timeouts, reverse=True)
@@ -300,7 +307,7 @@ def test_a_passed_deadline_is_a_failure_before_another_call():
     clock = _Clock(step=40.0)
     provider = ScriptedProvider(_play("Ke2"))
     with pytest.raises(MoverFailed) as failed:
-        _mover(provider, clock=clock).choose(_after_e4())
+        _mover(provider, _WITH_DEADLINE, clock=clock).choose(_after_e4())
     assert failed.value.kind is MoverFailureKind.DEADLINE
     assert len(provider.calls) < MAX_ATTEMPTS
 
@@ -315,7 +322,7 @@ def test_a_provider_timeout_past_the_deadline_is_the_deadline():
 
     provider = _Hangs(ProviderRequestError("read timed out"))
     with pytest.raises(MoverFailed) as failed:
-        _mover(provider, clock=clock).choose(_after_e4())
+        _mover(provider, _WITH_DEADLINE, clock=clock).choose(_after_e4())
     assert failed.value.kind is MoverFailureKind.DEADLINE
 
 
@@ -681,7 +688,9 @@ def test_the_deadline_covers_looks():
     clock = _Clock(step=20.0)
     provider = ScriptedProvider(_try("e5"))
     with pytest.raises(MoverFailed) as failed:
-        _mover(provider, _looks(8), clock=clock).choose(_after_e4())
+        _mover(provider, _looks(8, "deadline_s = 90\n"), clock=clock).choose(
+            _after_e4()
+        )
     assert failed.value.kind is MoverFailureKind.DEADLINE
     assert failed.value.looks
     assert failed.value.attempts == ()

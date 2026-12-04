@@ -83,8 +83,8 @@ max_tokens = 16
 # instead: past 1024 thinking tokens the server closes it and the model must
 # call play_move, ~25 s a move on a midgame probe (512: ~14 s, 2048: ~45 s,
 # off: ~2 s).
+# No deadline_s since 2026-12-04: no time limit on a model.
 [phases.mover]
 max_tokens = 4096
 thinking = true
 thinking_budget = 1024
-deadline_s = 120
