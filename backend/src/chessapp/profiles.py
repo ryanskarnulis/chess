@@ -128,7 +128,7 @@ SPEC = ProfileSpec(
     # which the serving manifest and the trend scripts key on.
     phase_keys={
         PLANNER: ("temperature", "thinking", "effort"),
-        NARRATOR: ("temperature", "analysis_thinking"),
+        NARRATOR: ("temperature", "analysis_thinking", "thinking", "effort"),
         ANSWER: ("temperature",),
         MOVER: (
             "temperature",

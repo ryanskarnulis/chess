@@ -361,6 +361,10 @@ class LlamaBrain:
     # The narrator thinks once an analysis tool has answered: the narrator
     # profile's `analysis_thinking` (#440). On for gemma-4-12b.
     narrator_analysis_thinking: bool = True
+    # The narrator thinks on every narration, analysis or not: the narrator
+    # profile's `thinking`, at its `effort`. Off for the gemma profiles.
+    narrator_thinking: bool = False
+    narrator_effort: str | None = None
     max_iterations: int = _DEFAULT_MAX_ITERATIONS
     max_corrections: int = _DEFAULT_MAX_CORRECTIONS
     # The per-turn tool-work and wall-clock budgets (#288; see the module
@@ -886,7 +890,7 @@ class LlamaBrain:
                     if earlier is not None
                     else "",
                 ),
-                thinking=self.enable_thinking,
+                thinking=self.enable_thinking or self.narrator_thinking,
                 timeout=self.narrate_timeout,
             )
         return replace(narration, latency_ms=self._elapsed_ms(started))
@@ -1109,6 +1113,7 @@ class LlamaBrain:
             max_tokens=self.narrator_max_tokens,
             temperature=self.narrator_temperature,
             timeout=timeout,
+            effort=self.narrator_effort if thinking else None,
         )
         prompt_tokens, completion_tokens = _usage_ints(result.usage)
         # A narration the cap cut off is not commentary: the words stop
@@ -1290,6 +1295,8 @@ class LlamaBrain:
         """Thinking is off until an analysis tool has answered; from then on
         the run is reasoning about a position, not parsing a move — unless
         the narrator's profile says its words need no thinking (#440)."""
+        if self.narrator_thinking:
+            return True
         if self.narrator_analysis_thinking and any(
             r["name"] in _ANALYSIS_TOOLS for r in run.tool_results
         ):
@@ -1642,6 +1649,8 @@ def create_llama_brain(
         planner_thinking=profiles[PLANNER].phase(PLANNER).thinking,
         planner_effort=profiles[PLANNER].phase(PLANNER).effort,
         narrator_analysis_thinking=profiles[NARRATOR].phase(NARRATOR).analysis_thinking,
+        narrator_thinking=profiles[NARRATOR].phase(NARRATOR).thinking,
+        narrator_effort=profiles[NARRATOR].phase(NARRATOR).effort,
         max_iterations=max_iterations,
         max_corrections=max_corrections,
         planner_temperature=planner_temperature,

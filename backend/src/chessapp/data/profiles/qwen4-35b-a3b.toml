@@ -42,6 +42,11 @@ effort = "xhigh"
 [phases.narrator]
 max_tokens = 131072
 analysis_thinking = true
+# Every narration thinks, not only analysis turns: thinking off, Glitch's
+# reply went unsaid 0/5 (it named the opening, "Sicilian", never "c5";
+# glitch_reply_with_intent, 2026-12-04 gate).
+thinking = true
+effort = "xhigh"
 
 # The verdict can end a game, so it is read greedily (#544), as in every
 # profile.
