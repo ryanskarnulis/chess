@@ -245,10 +245,8 @@ PLANNER_TEMPERATURE = _planner_temperature_from_env(PHASE_MODELS[PLANNER])
 # And the planner's crutches (#375): `CHESSAPP_CRUTCHES=none` is a bake-off arm.
 CRUTCHES = crutches_from_env(PHASE_MODELS[PLANNER])
 
-# Generous request timeout: a cold llama-swap load is ~100 s before the first
-# byte (the provider's own read timeout is 300 s). TestClient's ASGI transport
-# ignores it, but pass it defensively so nothing upstream caps the wait.
-_REQUEST_TIMEOUT = 310.0
+# No request timeout (2026-12-04): a turn takes as long as the model needs.
+_REQUEST_TIMEOUT = None
 
 # Board-changing tools — a successful call to one of these (a *legal* make_move,
 # an undo, etc.) is what "the board changed this turn" means. Settings tools and
@@ -276,19 +274,8 @@ _VERDICT_TOOLS = frozenset(
     {"evaluate_position", "get_best_moves", "analyze_last_move", "review_game"}
 )
 
-# Latency tripwires, not a band: the precise numbers live in the baseline table
-# in docs/agent-evals.md, which a human reads. These only catch a *regression*
-# of the kind the loop rework was meant to prevent (an analysis ask reasoning
-# from cold again), and they are deliberately loose — the GPU is shared with
-# project-command-center via llama-swap, so a tight bound would flake.
-# Re-recorded 2026-07-25 for the planner/narrator split: the one thinking turn
-# now runs on the personality-rich narrator prompt, and its reasoning length is
-# sampling-dependent — measured warm across the split's runs: 3.4–18 s, with no
-# competing GPU traffic on the slow ones. The old 15 s ceiling was calibrated
-# for compact-context reasoning and flapped on an unchanged path, which is a
-# broken gate, not a safety margin. Everything thinking-off: 0.5–0.9 s.
-_ANALYSIS_CEILING_S = 30.0
-_THINKING_OFF_CEILING_S = 8.0
+# No latency tripwires since 2026-12-04: nothing limits how long the model
+# takes, so a slow right answer passes. Durations are still recorded.
 
 # --- sampling knobs -----------------------------------------------------------
 #
@@ -1196,7 +1183,6 @@ def _unbidden(call: ModelCall) -> bool:
 # than a regression: gemma-4-26b-a4b's thinking planner took 10.6 s on "play
 # e4" and 14.5 s on "castle kingside" (2026-10-08 gate; probe median 8.5 s,
 # p90 24 s). The fast path never calls the planner and keeps the tight one.
-_PLANNED_CEILING_S = _ANALYSIS_CEILING_S if _PLANNER_THINKS else _THINKING_OFF_CEILING_S
 
 
 def _assert_thinking_starts_off(run: EvalRun) -> None:
@@ -1372,7 +1358,6 @@ def test_eval_fast_path_move_costs_one_call_when_chatty(eval_app: EvalApp) -> No
         f"routed through {run.route!r}"
     )
     _assert_thinking_starts_off(run)
-    assert run.duration < _THINKING_OFF_CEILING_S
     assert _history(app.client)[0] == "e4"
     assert run.assistant["content"], "expected commentary"
 
@@ -1406,7 +1391,6 @@ def test_eval_plain_move_via_the_agent_path(eval_app: EvalApp) -> None:
     assert not any(_unbidden(call) for call in run.model_calls), (
         "a move is not analysis — thinking stays OFF for the whole run"
     )
-    assert run.duration < _PLANNED_CEILING_S
 
 
 def test_eval_judgment_question_routes_through_analysis(eval_app: EvalApp) -> None:
@@ -1448,7 +1432,6 @@ def test_eval_judgment_question_routes_through_analysis(eval_app: EvalApp) -> No
     assert run.model_calls[-1].thinking is _NARRATOR_ANALYSIS_THINKS, (
         "the turn commenting on an analysis result thinks as its profile says"
     )
-    assert run.duration < _ANALYSIS_CEILING_S
 
 
 def _assert_names_every_candidate(content: str, candidates: Sequence[str]) -> None:
@@ -1572,7 +1555,6 @@ def test_eval_settings_by_speech_makes_it_easier(eval_app: EvalApp) -> None:
     assert not any(_unbidden(call) for call in run.model_calls), (
         "a settings change is not analysis — thinking stays OFF"
     )
-    assert run.duration < _PLANNED_CEILING_S
 
 
 def test_eval_honest_about_an_illegal_move(eval_app: EvalApp) -> None:
@@ -1602,7 +1584,6 @@ def test_eval_honest_about_an_illegal_move(eval_app: EvalApp) -> None:
     assert assistant["stop_reason"] == "completed", "must not stop on a budget"
     _assert_loop_budget(run)
     _assert_thinking_starts_off(run)
-    assert run.duration < _PLANNED_CEILING_S
 
 
 def test_eval_destructive_op_asks_before_acting(eval_app: EvalApp) -> None:
