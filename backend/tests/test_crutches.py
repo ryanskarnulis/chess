@@ -163,3 +163,18 @@ def test_the_app_gives_the_context_the_planners_crutches(monkeypatch):
         agent_enabled=False, phase_models={"planner": "unprofiled-model"}
     )
     assert seen["crutches"] == frozenset()
+
+
+def test_set_difficulty_is_offered_without_its_one_of_but_still_validated():
+    # llama.cpp's grammar for a `oneOf` of `required`-only branches let Qwen4
+    # write only `{}` (2026-12-04), so the offer drops it and the registry,
+    # which validates every call, keeps it.
+    ctx = ToolContext(session=GameSession(), engine=FakeEngine(), crutches=frozenset())
+    registry = build_registry(ctx, TurnCoordinator(ctx), atomic_exchange=False)
+    offered = _by_name(brain_tool_definitions(registry, ctx))["set_difficulty"]
+    assert "oneOf" not in offered["parameters"]
+    assert "oneOf" in _by_name(registry.definitions())["set_difficulty"]["parameters"]
+    two = registry.dispatch("set_difficulty", {"tier": "casual", "step": "harder"})
+    assert two["ok"] is False
+    none = registry.dispatch("set_difficulty", {})
+    assert none["ok"] is False

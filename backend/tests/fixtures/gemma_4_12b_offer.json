@@ -326,28 +326,6 @@
        ]
       }
      },
-     "oneOf": [
-      {
-       "required": [
-        "tier"
-       ]
-      },
-      {
-       "required": [
-        "skill_level"
-       ]
-      },
-      {
-       "required": [
-        "elo"
-       ]
-      },
-      {
-       "required": [
-        "step"
-       ]
-      }
-     ],
      "additionalProperties": false
     }
    }

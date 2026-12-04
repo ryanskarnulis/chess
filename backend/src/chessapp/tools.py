@@ -1107,6 +1107,16 @@ def brain_tool_definitions(
                     MOVE_SOURCE,
                 ]
             function["parameters"] = parameters
+        elif function["name"] == SET_DIFFICULTY and "oneOf" in function["parameters"]:
+            # The wire schema drops the exactly-one-of `oneOf`; the registry's
+            # schema keeps it, so `call_tool` still refuses two or none with
+            # the reason. llama.cpp's grammar for a `oneOf` whose branches only
+            # list `required` lets Qwen4 write nothing but `{}` (2026-12-04:
+            # `{"step": "harder"}` 3/3 without it, `{}` 3/3 with it). The
+            # description already says "pass exactly one of".
+            parameters = json.loads(json.dumps(function["parameters"]))
+            parameters.pop("oneOf")
+            function["parameters"] = parameters
         elif function["name"] == UNDO:
             # The planner takes back one move per call, or back to a move
             # number (#338). A count of half-moves is for callers that count
