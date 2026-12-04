@@ -11,6 +11,8 @@ import {
 } from './api'
 import { beginInteraction, resetInteractions } from './voiceTiming'
 
+const TWO_HOURS_MS = 2 * 60 * 60 * 1000
+
 // Direct coverage for the client's never-rejects contract on the helpers whose
 // callers can't exercise the fetch layer: ReviewPanel and PostGameModal mock
 // this module wholesale, and the state/settings loaders run in mount effects
@@ -235,24 +237,19 @@ describe('sendCommand (#546)', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
-  it('gives an ordinary command the same ceiling, then null, and not before (#581)', async () => {
+  it('waits for an ordinary command with no ceiling (2026-12-04)', async () => {
     vi.useFakeTimers()
     const fetchMock = hangingFetch()
     vi.stubGlobal('fetch', fetchMock)
-    const pending = sendCommand('hi')
-    await vi.advanceTimersByTimeAsync(COMMAND_CEILING_MS - 1)
+    let settled = false
+    void sendCommand('hi').then(() => (settled = true))
+    await vi.advanceTimersByTimeAsync(TWO_HOURS_MS)
     expect(fetchMock.mock.calls[0][1]?.signal?.aborted).toBe(false)
-    await vi.advanceTimersByTimeAsync(1)
-    await expect(pending).resolves.toBeNull()
-    expect(fetchMock.mock.calls[0][1]?.signal?.aborted).toBe(true)
+    expect(settled).toBe(false)
   })
 
-  it('keeps the ceiling above the backend worst case: a cold turn and a stalled provider', () => {
-    // 60 s planning clock + ~30 s capped round trip + 60 s narration ceiling
-    // (a cold ~100 s load sits inside the first round trip), and a stalled
-    // provider's 10 s connect + 300 s read.
-    expect(COMMAND_CEILING_MS).toBeGreaterThan(60_000 + 30_000 + 60_000 + 100_000)
-    expect(COMMAND_CEILING_MS).toBeGreaterThan(10_000 + 300_000)
+  it('has no command ceiling: nothing limits how long the model may take', () => {
+    expect(COMMAND_CEILING_MS).toBeNull()
   })
 })
 

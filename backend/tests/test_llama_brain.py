@@ -1719,13 +1719,12 @@ def test_narrate_carries_the_narrator_cap():
 # abandoned reaction holding a slot the next turn needs (#283).
 
 
-def test_narrate_carries_the_observe_beats_read_ceiling():
+def test_narrate_sends_no_read_ceiling():
+    # No time limit on a model since 2026-12-04: the observe beat waits too.
     brain, provider = make_brain(text_turn("nice"))
     brain.narrate(board_state={}, changes=[])
-    assert provider.calls[0]["timeout"] == brain.narrate_timeout
-    assert brain.narrate_timeout is not None
-    # That it clears the pipeline's own budget is the pipeline's invariant, and
-    # is pinned where the budget lives (`test_reaction_budget.py`).
+    assert brain.narrate_timeout is None
+    assert provider.calls[0]["timeout"] is None
 
 
 def test_the_planner_sends_no_ceiling():
@@ -1755,16 +1754,17 @@ def owed(reply_owed: bool):
     return lambda: {"reply_owed": reply_owed}
 
 
-@pytest.mark.parametrize(
-    ("reply_owed", "wait"),
-    [(True, NARRATION_BUDGET_S), (False, NARRATION_CEILING_S)],
-)
+# The shipped closer has no wait (2026-12-04); a brain built with one still
+# hangs up a margin past it.
+@pytest.mark.parametrize(("reply_owed", "wait"), [(True, 10.0), (False, 60.0)])
 def test_the_closer_hangs_up_a_margin_past_its_wait(reply_owed, wait):
     brain, provider = make_brain(
         tool_calls_turn(("make_move", {"move": "e4"})),
         text_turn("played e4"),
         text_turn("e4 it is."),
         narrator_facts=owed(reply_owed),
+        closing_budget_s=10.0,
+        closing_ceiling_s=60.0,
     )
     response = brain.get_agent_response(board_state={}, command="play e4")
     assert response.text == "e4 it is."
@@ -1784,19 +1784,10 @@ def test_an_unbounded_closer_sends_no_ceiling():
     assert provider.calls[-1]["timeout"] is None
 
 
-def test_the_closer_budget_clears_every_measured_closer_with_a_reply_waiting():
-    # 31 brain-route closers that spoke before a reply in the deployed trace
-    # (2026-09-04 → 09-18) took 0.8–2.0 s. The budget exists for a stuck
-    # model, never for a talkative one.
-    assert NARRATION_BUDGET_S >= 5 * 2.0
-
-
-def test_the_closer_ceiling_never_cuts_a_thoughtful_answer():
-    # Thinking-on closers reach 30 s and more in the evals, the trace's
-    # slowest no-reply closer took 15 s; the ceiling is a stall backstop and
-    # must clear both, as well as the tight budget it stands in for.
-    assert NARRATION_CEILING_S >= 2 * 30.0
-    assert NARRATION_CEILING_S > NARRATION_BUDGET_S
+def test_the_shipped_closer_waits_however_long_the_model_takes():
+    # No time limit on a model since 2026-12-04.
+    assert NARRATION_BUDGET_S is None
+    assert NARRATION_CEILING_S is None
 
 
 def late_brain(*, reply_owed: bool, **kwargs):

@@ -77,8 +77,8 @@ max_tokens = 16
 # and asked again, so that leaves room for a retry inside the deadline.
 # tool_choice "required" does not stop it: llama-server lets the prose
 # through after the thought all the same (probe 2026-10-14).
+# No deadline_s since 2026-12-04: no time limit on a model.
 [phases.mover]
 max_tokens = 2048
 thinking = true
 thinking_budget = 1024
-deadline_s = 90

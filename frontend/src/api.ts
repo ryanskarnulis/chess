@@ -449,29 +449,12 @@ export interface CommandResponse {
 }
 
 /**
- * How long the page waits for one turn before calling it lost (#581): above the
- * backend's worst case, so a healthy turn is never cut and a hung one cannot
- * leave Glitch "thinking" for ever. The backend's own budgets, read off
- * `llama_brain.py`, `deadline.py` and `provider.py`:
- *
- *   planning clock   60 s, checked between round trips, never during one
- *   + one round trip it cannot interrupt, held to ~30 s by the planner's token
- *     cap (a cold llama-swap load, ~100 s, is paid inside the first round trip,
- *     and that call is what runs the clock out)
- *   + closing narration, up to `NARRATION_CEILING_S`   60 s
- *   = about 190 s for a cold turn that runs the clock out and then narrates.
- *
- * The hard backstop is a provider that stops answering: connect 10 s plus a
- * 300 s read timeout is 310 s before the turn turns that into words. 330 s
- * clears that too, and matches project-command-center (330 s; conductor uses
- * 300 s). Raise this whenever one of those budgets grows.
- *
- * The ceiling is the browser's patience, not a cancel: the backend may still
- * finish the turn. A handoff therefore keeps its `Idempotency-Key` (#553), so
- * offering it again after a miss is answered from the first run's reply rather
- * than run a second time.
+ * How long the page waits for one turn before calling it lost (#581). `null`:
+ * no limit. Since 2026-12-04 nothing limits how long the model may take, so
+ * the page waits for the backend's answer however long it is. A caller can
+ * still pass `timeoutMs` for one request.
  */
-export const COMMAND_CEILING_MS = 330_000
+export const COMMAND_CEILING_MS: number | null = null
 
 /**
  * Send a free-form command to the agent. Never throws: returns its commentary
@@ -508,7 +491,8 @@ export async function sendCommand(
   // covers reading the body too, so a reply that stalls half-way is the same
   // miss rather than an empty "success".
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? COMMAND_CEILING_MS)
+  const ceiling = options.timeoutMs ?? COMMAND_CEILING_MS
+  const timer = ceiling === null ? undefined : setTimeout(() => controller.abort(), ceiling)
   try {
     let res: Response
     try {
@@ -558,7 +542,7 @@ export interface CommandOptions {
   /** Barge-in (#575): how much of the last spoken reply the player heard
    * before this spoken command cut it off. Never sent with a typed one. */
   heard?: Heard
-  /** Give up on the turn after this long (ms). Absent: `COMMAND_CEILING_MS`. */
+  /** Give up on the turn after this long (ms). Absent: `COMMAND_CEILING_MS` (no limit). */
   timeoutMs?: number
   /** Sent as `Idempotency-Key`: the same key on every retry of one request,
    * so a retry after a timeout or reload never runs it twice (#553). */

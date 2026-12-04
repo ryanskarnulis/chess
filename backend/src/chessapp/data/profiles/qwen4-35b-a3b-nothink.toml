@@ -1,0 +1,43 @@
+# qwen4-35b-a3b-nothink: Qwen4-35B-A3B with thinking off everywhere, the
+# comparison arm for qwen4-35b-a3b (same weights; ../llama-swap/config.yaml's
+# entry of this name serves Qwen4's non-thinking sampling as its defaults,
+# presence_penalty 1.5 included).
+#
+# No limit on how long the model takes: every max_tokens is the whole
+# context window, no deadline_s. Starting values.
+thinking_kwarg = "enable_thinking"
+effort_kwarg = "reasoning_effort"
+
+quirks = [
+    "Sampling is Qwen4's published non-thinking set; presence_penalty 1.5 comes from the llama-swap entry.",
+]
+
+crutches = [
+    "move_source_required",
+    "undo_call_again",
+    "ask_player_examples",
+    "pick_resubmit_script",
+    "difficulty_constraint_rule",
+]
+
+# Qwen4's published non-thinking sampling.
+[sampling]
+temperature = 0.7
+top_p = 0.8
+top_k = 20
+
+[phases.planner]
+max_tokens = 131072
+thinking = false
+
+[phases.narrator]
+max_tokens = 131072
+analysis_thinking = false
+
+[phases.answer]
+temperature = 0
+max_tokens = 131072
+
+[phases.mover]
+max_tokens = 131072
+thinking = false

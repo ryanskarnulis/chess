@@ -77,10 +77,10 @@ ServerMeta = ServerStamp
 
 logger = logging.getLogger(__name__)
 
-# One generous read timeout, not a special-cased first request: a cold model
-# load through llama-swap is ~100s before the first byte, warm calls never get
-# near it; the connect phase stays short so a dead server fails fast.
-_READ_TIMEOUT = 300.0
+# No read timeout: a call takes as long as the model needs (2026-12-04, no
+# time limit on a model anywhere). The connect phase stays short so a dead
+# server still fails fast.
+_READ_TIMEOUT: float | None = None
 _CONNECT_TIMEOUT = 10.0
 # How long the context capture waits for llama-server to render a call's
 # template (#359). Rendering is string work with no generation behind it, so
@@ -155,7 +155,7 @@ class LlamaCppProvider:
         base_url: str,
         model: str,
         *,
-        timeout_seconds: float = _READ_TIMEOUT,
+        timeout_seconds: float | None = _READ_TIMEOUT,
         client: httpx.Client | None = None,
         capture: ContextCapture | None = None,
         seed: int | None = None,

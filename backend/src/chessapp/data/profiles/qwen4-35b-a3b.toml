@@ -1,0 +1,55 @@
+# qwen4-35b-a3b: Qwen4-35B-A3B, thinking (Dec 2026 candidate to be the one
+# model for the whole fleet). Served by ../llama-swap/config.yaml's entry of
+# the same name: UD-Q4_K_XL, -ncmoe 33 + embedded MTP, ~44 tok/s, one slot,
+# -c 131072, server defaults Qwen4's thinking sampling.
+#
+# Accuracy over speed: nothing here limits how long the model takes. Every
+# phase's max_tokens is the whole context window (the server stops a reply
+# when the window is full), there is no thinking_budget and no deadline_s,
+# and every phase that can think does, at the template's highest level.
+# Starting values: replace each with what a gate measures, and say so.
+thinking_kwarg = "enable_thinking"
+# Qwen4's template reads `reasoning_effort`: xhigh, high (its default), low,
+# or off.
+effort_kwarg = "reasoning_effort"
+
+quirks = [
+    "Sampling is Qwen4's published thinking set; the -nothink entry and profile carry the other.",
+]
+
+# The 12B's crutches, carried over unmeasured. Measure with
+# CHESSAPP_CRUTCHES=none before dropping any.
+crutches = [
+    "move_source_required",
+    "undo_call_again",
+    "ask_player_examples",
+    "pick_resubmit_script",
+    "difficulty_constraint_rule",
+]
+
+# Qwen4's published thinking sampling (temperature 1.0, top_p 0.95,
+# top_k 20, presence_penalty 0 from the server).
+[sampling]
+temperature = 1.0
+top_p = 0.95
+top_k = 20
+
+[phases.planner]
+max_tokens = 131072
+thinking = true
+effort = "xhigh"
+
+[phases.narrator]
+max_tokens = 131072
+analysis_thinking = true
+
+# The verdict can end a game, so it is read greedily (#544), as in every
+# profile.
+[phases.answer]
+temperature = 0
+max_tokens = 131072
+
+[phases.mover]
+max_tokens = 131072
+thinking = true
+effort = "xhigh"

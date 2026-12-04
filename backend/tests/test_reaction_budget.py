@@ -237,21 +237,11 @@ def test_a_reaction_inside_the_budget_is_spoken_exactly_as_ever():
     assert len(brain.narrate_calls) == 1
 
 
-def test_the_budget_clears_every_reaction_the_deployed_app_has_measured():
-    """The number is measured, not guessed (`deadline.NARRATION_BUDGET_S`): across 58
-    observe beats in the deployed trace the reaction took 0.7–2.1 s, median
-    ~1.5 s, with one 7.5 s outlier. The floor this may never sink under is that
-    worst observed beat — cutting a healthy reaction is the failure this fix is
-    not allowed to trade for."""
-    assert NARRATION_BUDGET_S >= 7.5
-
-
-def test_the_narrators_own_read_ceiling_clears_the_pipelines_budget():
-    """Two layers, and they may not race for which gives up first. The pipeline
-    stops waiting and plays the reply; the brain's socket ceiling is the
-    backstop underneath it that ends the abandoned round trip, so a
-    llama-server slot is not held for words nobody will hear."""
-    assert _NARRATE_TIMEOUT > NARRATION_BUDGET_S
+def test_the_shipped_app_waits_for_the_words_however_long_they_take():
+    """No time limit on a model since 2026-12-04: no budget, no read ceiling.
+    The machinery below is tested with a budget the test sets."""
+    assert NARRATION_BUDGET_S is None
+    assert _NARRATE_TIMEOUT is None
 
 
 # --- the record -------------------------------------------------------------
@@ -519,7 +509,7 @@ def test_the_trace_records_one_late_brain_turn(tmp_path, blocked):
         ("narrator", "late"),
     ]
     assert record["calls"][-1]["budget_ms"] == round(BUDGET * 1000)
-    assert record["planning"]["deadline_ms"] is not None
+    assert record["planning"]["deadline_ms"] is None
 
 
 def test_a_closer_inside_the_budget_is_spoken_as_written():

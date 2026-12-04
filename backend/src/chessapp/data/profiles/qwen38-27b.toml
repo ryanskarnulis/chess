@@ -96,9 +96,9 @@ max_tokens = 16
 # the budget will cut short is better told to be brief than to weigh every
 # alternative. Two positions say nothing about strength; the strength script
 # does.
+# No deadline_s since 2026-12-04: no time limit on a model.
 [phases.mover]
 max_tokens = 2048
 thinking = true
 thinking_budget = 1024
 effort = "low"
-deadline_s = 360

@@ -15,6 +15,9 @@ dependencies = [
     # Migrating to the 2.x shape is its own slice, not a pin's.
     "mcp>=1.20.0,<2",
     "fastapi>=0.115",
+    # 1.46.0 (2026-12-04) changed _logs.get_logger(); fastapi's ASGI telemetry
+    # calls the old signature and every request raises TypeError.
+    "opentelemetry-api!=1.46.0",
     # The LLM brain speaks the OpenAI chat wire to llama-server over plain
     # httpx (chessapp.provider), and voice speaks the OpenAI audio wire the
     # same way (chessapp.voice, per agent-standard/voice.md) — no SDK.

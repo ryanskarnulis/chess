@@ -2,7 +2,9 @@ import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useGame } from './useGame'
 import { stopPlayback } from './tts'
-import { COMMAND_CEILING_MS, type GameState, type MoveResponse } from './api'
+import { type GameState, type MoveResponse } from './api'
+
+const TWO_HOURS_MS = 2 * 60 * 60 * 1000
 
 type GameHook = { current: ReturnType<typeof useGame> }
 
@@ -1495,7 +1497,7 @@ describe('useGame', () => {
       await waitFor(() => expect(reportOrigins()).toEqual(['handoff', 'typed']))
     })
 
-    it('resolves false at the command ceiling without an answer, and not before', async () => {
+    it('keeps waiting on a handoff that has not answered: there is no ceiling', async () => {
       const { result } = renderHook(() => useGame())
       await waitFor(() => expect(result.current.state).not.toBeNull())
       vi.useFakeTimers()
@@ -1504,22 +1506,11 @@ describe('useGame', () => {
       act(() => {
         void result.current.sendHandoff('play as black', 'k1').then((ran) => (settled = ran))
       })
-      // A cold model load (~100 s) is no longer a failure (#581).
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(100_000)
-      })
-      expect(settled).toBeNull()
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(COMMAND_CEILING_MS - 100_000 - 1)
+        await vi.advanceTimersByTimeAsync(TWO_HOURS_MS)
       })
       expect(settled).toBeNull()
       expect(result.current.agentThinking).toBe(true)
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(1)
-      })
-      expect(settled).toBe(false)
-      expect(result.current.agentThinking).toBe(false)
-      expect(result.current.commentary).toBe('The agent is unavailable.')
     })
 
     it('answers a retry of a missed handoff from the first run, and speaks it (#553)', async () => {
@@ -1533,7 +1524,7 @@ describe('useGame', () => {
         void result.current.sendHandoff('play as black', 'k1')
       })
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(COMMAND_CEILING_MS)
+        await vi.advanceTimersByTimeAsync(TWO_HOURS_MS)
       })
       vi.useRealTimers()
       fetchMock.mockImplementation((url: string) =>
@@ -1565,7 +1556,7 @@ describe('useGame', () => {
   // --- an ordinary command's ceiling (#581) -----------------------------
 
   describe('an ordinary command that never answers', () => {
-    it('stops thinking at the ceiling, says so, and lets the player try again', async () => {
+    it('keeps thinking however long it takes: there is no ceiling', async () => {
       const { result } = renderHook(() => useGame())
       await waitFor(() => expect(result.current.state).not.toBeNull())
       vi.useFakeTimers()
@@ -1574,31 +1565,10 @@ describe('useGame', () => {
         void result.current.sendCommand('play e4')
       })
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(COMMAND_CEILING_MS - 1)
+        await vi.advanceTimersByTimeAsync(TWO_HOURS_MS)
       })
       expect(result.current.agentThinking).toBe(true)
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(1)
-      })
-      expect(result.current.agentThinking).toBe(false)
-      expect(result.current.commentary).toBe('The agent is unavailable.')
-      // The next command goes out as normal and its answer is shown.
-      vi.useRealTimers()
-      fetchMock.mockImplementation((url: string) =>
-        String(url).includes('/api/command')
-          ? jsonResponse({
-              commentary: 'Good, e4.',
-              tool_results: [],
-              state: state({ version: 6 }),
-              speak: false,
-            })
-          : jsonResponse(state()),
-      )
-      await act(async () => {
-        await result.current.sendCommand('play e4')
-      })
-      expect(result.current.commentary).toBe('Good, e4.')
-      expect(result.current.agentThinking).toBe(false)
+      expect(result.current.commentary).not.toBe('The agent is unavailable.')
     })
   })
 

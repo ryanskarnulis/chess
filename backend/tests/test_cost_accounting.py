@@ -156,9 +156,8 @@ def test_a_dead_observe_beat_is_one_call_on_the_fast_path(trace_path):
     assert len(record["model_latencies_ms"]) == 1
     (call,) = record["calls"]
     assert (call["phase"], call["status"]) == ("narrator", "failed")
-    # The beat was bounded, so the call says by what, even though it died
-    # rather than ran out.
-    assert call["budget_ms"] is not None
+    # No limit on the beat since 2026-12-04, so the call records none.
+    assert call["budget_ms"] is None
 
 
 def test_a_dead_observe_beat_is_one_call_on_a_drag(trace_path):

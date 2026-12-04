@@ -345,8 +345,8 @@ def test_the_app_writes_its_manifest_and_names_it_on_every_turn(tmp_path, monkey
     assert serving["session"]["experiment"] == "exp-7"
     # An injected provider has no server to describe, so none is probed.
     assert serving["server"]["source"] == SOURCE_UNPROBED
-    assert serving["client"]["planning_deadline_s"] == 60.0
-    assert serving["client"]["reaction_budget_s"] == 10.0
+    assert serving["client"]["planning_deadline_s"] is None
+    assert serving["client"]["reaction_budget_s"] is None
     assert turn["kind"] == "turn"
     assert turn["serving"]["manifest_id"] == serving["manifest_id"]
     assert turn["serving"]["session"] == serving["session"]["id"]

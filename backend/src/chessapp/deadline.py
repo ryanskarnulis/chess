@@ -15,34 +15,11 @@ from collections.abc import Callable
 
 from chessapp.provider import ProviderError
 
-# How long Glitch's words may take when something is waiting on them: a
-# computed engine reply held behind the observe beat or the brain route's
-# closer, or the mutation lock a confirmed-op or resign beat holds. Measured,
-# not derived from the token cap (which bounds generation, not queueing or a
-# dead server). Across 58 observe beats in the deployed trace (routes
-# `fast_path` and `board`, one thinking-off call each) the reaction took
-# 0.7–2.1 s, median ~1.5 s, with a single 7.5 s outlier; across the 31
-# brain-route closers that spoke before a reply (2026-09-04 → 09-18) it took
-# 0.8–2.0 s, median 1.3 s. Ten seconds clears every one of them with room for
-# the shared GPU having a bad minute, so it fires on a model that is stuck,
-# never on one that is merely talking, and it is still far below the point
-# where a player decides the board is frozen. A cold llama-swap load (~100 s to
-# first byte, first move after a reboot) is over it and loses that one
-# narration to the app's own line; hanging up does not unload the upstream, so
-# the next turn is warm (#283, #316).
-NARRATION_BUDGET_S = 10.0
-
-# The wait when nothing is held, or when the narrator thinks: a question, an
-# analysis, a setting, a move played on the engine's advice. A stall backstop
-# and not a budget, sized so it never cuts a thoughtful answer. After an
-# analysis tool the narrator reasons before it speaks, and on the gate's
-# move-plus-analysis scenarios (`move_and_judgment`, `best_move_then_play`,
-# 2026-09-23) that took 6–10 s and more, so half the samples were cut at 10 s.
-# The slowest such narration in the deployed trace took 15 s and thinking-on
-# evals reach 30 s and more; 60 s is the planning phase's own wall clock
-# (`llama_brain._DEFAULT_PLANNING_DEADLINE_S`), so a turn at worst waits as
-# long for its words as it may spend deciding what to do (#316).
-NARRATION_CEILING_S = 60.0
+# How long Glitch's words may take. `None`: no limit, the app waits for them
+# however long the model takes (2026-12-04: accuracy over speed, no time limit
+# on a model anywhere). The machinery below still takes a number, for tests.
+NARRATION_BUDGET_S: float | None = None
+NARRATION_CEILING_S: float | None = None
 
 
 class LateReaction(ProviderError):
@@ -63,8 +40,10 @@ class LateReaction(ProviderError):
     """
 
 
-def within_budget[T](work: Callable[[], T], budget: float) -> T:
+def within_budget[T](work: Callable[[], T], budget: float | None) -> T:
     """Run `work` on its own thread and give up on it after `budget` seconds.
+
+    `None` is no limit: `work` runs here, on the caller's thread, to the end.
 
     Giving up is all this does: a model round trip cannot be cancelled, so the
     thread runs on and whatever it produces is dropped — the same shape
@@ -88,6 +67,8 @@ def within_budget[T](work: Callable[[], T], budget: float) -> T:
     the context itself because the caller goes on without this thread and must
     be free to close the interaction out from under it.
     """
+    if budget is None:
+        return work()
     # Either the value in a 1-tuple or the exception that replaced it — never
     # bare, so a `T` that is itself an exception could not be mistaken for one.
     settled: queue.Queue[tuple[T] | BaseException] = queue.Queue(maxsize=1)
