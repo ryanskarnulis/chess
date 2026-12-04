@@ -14,7 +14,7 @@ dependencies = [
     # (first seen as CI-only red on PR #194; local venvs still held 1.x).
     # Migrating to the 2.x shape is its own slice, not a pin's.
     "mcp>=1.20.0,<2",
-    "fastapi>=0.115,!=0.165.1",  # 0.165.1: its ASGI telemetry calls get_logger() with args structlog rejects
+    "fastapi>=0.115,!=0.165.1",  # 0.165.1: its ASGI telemetry raises TypeError in get_logger() on every request
     # The LLM brain speaks the OpenAI chat wire to llama-server over plain
     # httpx (chessapp.provider), and voice speaks the OpenAI audio wire the
     # same way (chessapp.voice, per agent-standard/voice.md) — no SDK.
