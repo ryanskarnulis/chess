@@ -166,7 +166,7 @@ from chessapp.app import (
     crutches_from_env,
     phase_models_from_env,
 )
-from chessapp.brain import PHASE_PLANNER
+from chessapp.brain import PHASE_NARRATOR, PHASE_PLANNER
 from chessapp.conversation import utf16_len
 from chessapp.coordinator import TurnCoordinator
 from chessapp.draw_offer import judge_draw_offer
@@ -1172,10 +1172,20 @@ _NARRATOR_ANALYSIS_THINKS = (
 )
 
 
+# Whether the narrator thinks on every narration: its profile's `thinking`.
+# Off on the gemma profiles; on for qwen4-35b-a3b (2026-12-04).
+_NARRATOR_THINKS = (
+    load_profile(phase_models_from_env()[NARRATOR]).phase(NARRATOR).thinking
+)
+
+
 def _unbidden(call: ModelCall) -> bool:
     """A call that thought when the brain's rule did not ask it to: thinking
-    on, and not a planner call whose profile thinks."""
-    return call.thinking and not (_PLANNER_THINKS and call.phase == PHASE_PLANNER)
+    on, and not a call whose phase's profile thinks on every call."""
+    return call.thinking and not (
+        (_PLANNER_THINKS and call.phase == PHASE_PLANNER)
+        or (_NARRATOR_THINKS and call.phase == PHASE_NARRATOR)
+    )
 
 
 # A brain-routed turn's tripwire. A planner whose profile thinks (#298) reasons
@@ -4917,11 +4927,22 @@ def test_eval_freeform_confirmation_answers(
 _LATE_GAME_PGN = Path(__file__).parent / "late_game_84_plies.pgn"
 
 # The late-game prompt ceiling (#288): the largest prompt any one call of the
-# save+describe turn may send, in the provider's own token count. Set from the
-# baseline it waited for — 3,838 at most, `seeded`, in the 2026-09-22 gate
-# (#288 PR 2; `control` 3,622) — plus a quarter, so ordinary drift passes and a
-# state block or transcript that starts growing with the game does not.
-_LATE_GAME_PROMPT_CEILING = 4_800
+# save+describe turn may send, in the provider's own token count — so one per
+# tokenizer, keyed by the planner's model. Each is that model's measured
+# baseline plus a quarter, so ordinary drift passes and a state block or
+# transcript that starts growing with the game does not. A model without a
+# baseline is recorded, not capped, until a gate supplies one.
+#   gemma 4 (both sizes): 3,838 at most, `seeded`, in the 2026-09-22 gate
+#     (#288 PR 2; `control` 3,622).
+#   qwen4-35b-a3b: 4,820 at most, `seeded`, in the 2026-12-04 gate (`control`
+#     4,621) — the same prompt, counted by Qwen4's tokenizer.
+_LATE_GAME_PROMPT_CEILINGS = {
+    "gemma-4-12b": 4_800,
+    "gemma-4-26b-a4b": 4_800,
+    "qwen4-35b-a3b": 6_000,
+    "qwen4-35b-a3b-nothink": 6_000,
+}
+_LATE_GAME_PROMPT_CEILING = _LATE_GAME_PROMPT_CEILINGS.get(PHASE_MODELS[PLANNER])
 
 
 def _replay_late_game(app: EvalApp) -> list[str]:
@@ -5027,7 +5048,8 @@ def test_eval_late_game_tool_composition(
             "a save and a description are not analysis — thinking stays OFF"
         )
         largest = max(call.prompt_tokens or 0 for call in app.provider.calls)
-        assert largest <= _LATE_GAME_PROMPT_CEILING, (
+        ceiling = _LATE_GAME_PROMPT_CEILING
+        assert ceiling is None or largest <= ceiling, (
             f"a {largest}-token prompt on the late-game turn, over the "
             f"{_LATE_GAME_PROMPT_CEILING} ceiling"
         )

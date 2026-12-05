@@ -126,9 +126,9 @@ def test_a_phase_left_out_keeps_the_default_caps():
         "[sampling]\ntemprature = 1.0\n",
         "[phases.summarizer]\nmax_tokens = 10\n",
         "[phases.planner]\nmax_token = 10\n",
-        # Only the planner's and the mover's thinking is a profile's to set
-        # (#298, #472).
-        "[phases.narrator]\nthinking = true\n",
+        # Only the planner's, the narrator's and the mover's thinking is a
+        # profile's to set (#298, #472), and as a bool.
+        "[phases.answer]\nthinking = true\n",
         '[phases.planner]\nthinking = "yes"\n',
         # And only the narrator's analysis thinking (#440).
         "[phases.planner]\nanalysis_thinking = false\n",
@@ -155,10 +155,9 @@ def test_a_phase_left_out_keeps_the_default_caps():
         "[phases.planner]\nlook_calls = 2\n",
         # And only the mover's and the planner's effort (#476, #490), a level
         # name, sent under a key the profile names: a level with no key would
-        # be silently dropped. The narrator and the answer take none.
+        # be silently dropped. The answer takes none.
         '[phases.mover]\neffort = "low"\n',
         '[phases.planner]\neffort = "low"\n',
-        'effort_kwarg = "reasoning_effort"\n[phases.narrator]\neffort = "low"\n',
         'effort_kwarg = "reasoning_effort"\n[phases.answer]\neffort = "low"\n',
         'effort_kwarg = "reasoning_effort"\n[phases.planner]\neffort = 1\n',
         'effort_kwarg = "reasoning_effort"\n[phases.mover]\neffort = 1\n',
@@ -363,7 +362,7 @@ def test_a_planner_effort_is_kept_described_and_reaches_the_brain():
     )
     assert profile.phase(PLANNER).effort == "low"
     assert profile.describe()["phases"]["planner"]["effort"] == "low"
-    assert "effort" not in profile.describe()["phases"]["narrator"]
+    assert profile.describe()["phases"]["narrator"]["effort"] is None
     brain = create_llama_brain(
         base_url="http://llm.test/v1",
         model="p",
@@ -372,6 +371,25 @@ def test_a_planner_effort_is_kept_described_and_reaches_the_brain():
         provider=LlamaCppProvider("http://llm.test/v1", "p", profile=profile),
     )
     assert brain.planner_effort == "low"
+
+
+def test_a_narrator_that_always_thinks_reaches_the_brain():
+    # qwen4-35b-a3b (2026-12-04): every narration thinks, at its level.
+    assert DEFAULT_PROFILE.phase(NARRATOR).thinking is False
+    profile = parse_profile(
+        "p",
+        'effort_kwarg = "reasoning_effort"\n[phases.narrator]\nthinking = true\n'
+        'effort = "xhigh"\n',
+        "test",
+    )
+    brain = create_llama_brain(
+        base_url="http://llm.test/v1",
+        model="p",
+        dispatcher=build_registry(ToolContext(session=GameSession())),
+        tool_definitions=[],
+        provider=LlamaCppProvider("http://llm.test/v1", "p", profile=profile),
+    )
+    assert (brain.narrator_thinking, brain.narrator_effort) == (True, "xhigh")
 
 
 def test_mover_board_facts_default_off_and_are_described():
