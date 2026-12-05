@@ -383,6 +383,31 @@ evidence of a present live failure — and all nine came in 5/5 on both builds.
 
 ## Current baseline
 
+**Gate runs 2026-12-04 on qwen4-35b-a3b (a candidate, not shipped).**
+Qwen4-35B-A3B with thinking at `xhigh` on the planner and mover, no time limit
+anywhere (#587), its own sampling, the 12B's five crutches carried over
+unmeasured. Nothing in prompts or scenarios was tuned for it.
+
+- **Planner screen** (`probe_planner.py`, 26 dev items x 5, arms interleaved):
+  qwen4 thinking 117/130, of which all 5 `harder_one_step` misses were
+  llama.cpp's grammar for `set_difficulty`'s `oneOf` forcing `{}` (#588 offers
+  it without); qwen4 thinking off 76/130; gemma-4-26b-a4b 122/130;
+  gemma-4-12b 107/130.
+- **Full gate, narrator thinking off: 59 of 61** in 1 h 45 m. 47 of 52
+  sampled conditions 5/5. `glitch_reply_with_intent` 0/5: Glitch named the
+  opening ("Sicilian"), never his move. `late_game_tool_composition[seeded]`
+  0/5 on a 4,820-token prompt against gemma's 4,800 token ceiling, with the
+  save and the description right every time; the ceiling is per tokenizer
+  since #589. Speech 216/224 backed, reply said 87/97.
+- **Full gate, narrator thinking on (#589): 60 of 61** in 7 h 8 m (sharing the
+  GPU with another suite). 44 of 52 conditions 5/5, 7 at 4/5, Glitch's reply
+  4/5. The one red: `impossible_move_is_refused_not_asked` 2/5. It refuses
+  correctly, then asks "Which piece were you aiming there?" Speech 237/241
+  backed (the 4 unbacked were all a true "nobody's in check"), reply said
+  94/97. No truncation and no infra deaths in either run.
+- **Turn times, for the record:** about 25 s on a thinking turn; 0.6-1.7 s on
+  the fast path while the narrator did not think.
+
 **Gate run 2026-11-09 on gemma-4-12b as shipped (#542).** The 12B is the
 fleet's main brain (decided 2026-11-09) and the default again: `DEFAULT_MODEL`
 in `app.py` and `LLAMACPP_MODEL` in `docker-compose.yml` name it, so a bare gate
