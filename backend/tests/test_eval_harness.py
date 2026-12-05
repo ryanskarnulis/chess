@@ -39,11 +39,13 @@ from fastapi.testclient import TestClient
 
 import test_agent_evals
 from chessapp.api import STUCK_REPLY
+from chessapp.app import DEFAULT_MODEL
 from chessapp.brain import PHASE_NARRATOR, PHASE_PLANNER, AgentResponse
 from chessapp.context_capture import model_phase
 from chessapp.conversation import CUT_OFF_PREFIX, PLANNER_REPLY_LABEL
 from chessapp.fastparse import parse_confirmation, parse_resign
 from chessapp.game import GameSession
+from chessapp.profiles import PLANNER, load_profile
 from chessapp.provider import ChatResult
 from chessapp.tools import DESTRUCTIVE_TOOLS, ToolContext, build_registry
 from chessapp.trace import ROUTE_BRAIN, ROUTE_FAST_PATH, ROUTE_RESIGN
@@ -1101,7 +1103,7 @@ def test_the_harness_samples_the_planner_at_the_temperature_assembly_does(
         test_agent_evals._planner_temperature_from_env(),
     )
     shipped, measured = both()
-    assert shipped == measured == 0.3
+    assert shipped == measured == load_profile(DEFAULT_MODEL).phase(PLANNER).temperature
 
     monkeypatch.setenv("CHESSAPP_PLANNER_TEMPERATURE", "1.0")
     monkeypatch.setattr(
@@ -1292,8 +1294,9 @@ def test_the_meter_records_the_phase_each_call_served():
 def test_a_planner_that_thinks_by_profile_is_not_thinking_unbidden(monkeypatch):
     planner = ModelCall(thinking=True, seconds=1.0, phase=PHASE_PLANNER)
     narrator = ModelCall(thinking=True, seconds=1.0, phase=PHASE_NARRATOR)
-    # gemma-4-12b's planner never thinks: any thinking call is unbidden.
+    # A planner and narrator that never think: any thinking call is unbidden.
     monkeypatch.setattr(test_agent_evals, "_PLANNER_THINKS", False)
+    monkeypatch.setattr(test_agent_evals, "_NARRATOR_THINKS", False)
     assert _unbidden(planner) and _unbidden(narrator)
     # A thinking planner profile licenses its own calls, never the narrator's.
     monkeypatch.setattr(test_agent_evals, "_PLANNER_THINKS", True)
