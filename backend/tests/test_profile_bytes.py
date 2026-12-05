@@ -36,7 +36,7 @@ from chessapp.conversation import (
     cut_off_line,
 )
 from chessapp.game import GameSession
-from chessapp.llama_brain import create_llama_brain
+from chessapp.llama_brain import _ANSWER_PROMPT, create_llama_brain
 from chessapp.profiles import (
     ANSWER,
     NARRATOR,
@@ -49,7 +49,7 @@ from chessapp.provider import LlamaCppProvider
 from chessapp.tools import ToolContext, brain_tool_definitions, build_registry
 from fakes import FakeEngine
 
-_PINNED = ("gemma-4-12b", "gemma-4-26b-a4b", "qwen38-27b")
+_PINNED = ("qwen4-35b-a3b", "gemma-4-12b", "gemma-4-26b-a4b", "qwen38-27b")
 
 
 def _golden(model: str) -> Path:
@@ -168,29 +168,39 @@ def test_the_golden_covers_every_phase_and_its_thinking_settings(model):
     recorded = [json.loads(body) for body in json.loads(_golden(model).read_text())]
     planner = [r for r in recorded if "tools" in r]
     words = [r for r in recorded if "tools" not in r]
-    # An analysis tool's answer turns thinking on for the words about it,
-    # unless the narrator's profile says not to (#440).
-    analysis = profile.phase(NARRATOR).analysis_thinking
-    assert {r["chat_template_kwargs"]["enable_thinking"] for r in words} == {
-        False,
-        analysis,
-    }
+    reader = [r for r in words if r["messages"][0]["content"] == _ANSWER_PROMPT]
+    narration = [r for r in words if r not in reader]
+    narrator = profile.phase(NARRATOR)
+    # A narrator that thinks always (qwen4) thinks on every narration; else an
+    # analysis tool's answer turns thinking on for the words about it, unless
+    # the narrator's profile says not to (#440).
+    thinks = {True} if narrator.thinking else {False, narrator.analysis_thinking}
+    assert {r["chat_template_kwargs"]["enable_thinking"] for r in narration} == thinks
     assert {r["chat_template_kwargs"]["enable_thinking"] for r in planner} == {
         planning.thinking
     }
     assert {r["max_tokens"] for r in planner} == {planning.max_tokens}
-    assert {r["max_tokens"] for r in words} == {4096, 16}
-    # The answer reader is the one 16-token call, and reads greedily (#544).
-    reader = [r for r in words if r["max_tokens"] == 16]
+    assert {r["max_tokens"] for r in narration} == {narrator.max_tokens}
+    # The answer reader never thinks, and reads greedily (#544).
     assert reader
+    assert {r["max_tokens"] for r in reader} == {profile.phase(ANSWER).max_tokens}
+    assert not any(r["chat_template_kwargs"]["enable_thinking"] for r in reader)
     assert {r["temperature"] for r in reader} == {profile.phase(ANSWER).temperature}
     assert profile.phase(ANSWER).temperature == 0
-    assert {r["temperature"] for r in planner} == {planning.temperature}
+    # The planner's own temperature, else the profile's [sampling] one.
+    expected = planning.temperature
+    if expected is None:
+        expected = profile.sampling.get("temperature")
+    assert {r.get("temperature") for r in planner} == {expected}
     # The planner's thinking level rides its calls and no others (#490).
     key = profile.effort_kwarg
     sent = {r["chat_template_kwargs"].get(key) if key else None for r in planner}
     assert sent == {planning.effort if planning.thinking else None}
-    assert not any(key and key in r["chat_template_kwargs"] for r in words)
+    # A thinking narration carries the narrator's level; nothing else does.
+    for r in words:
+        level = r["chat_template_kwargs"].get(key) if key else None
+        thinking = r["chat_template_kwargs"]["enable_thinking"]
+        assert level == (narrator.effort if thinking and r in narration else None)
 
 
 def test_a_planner_effort_is_sent_on_planner_calls_only():

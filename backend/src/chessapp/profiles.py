@@ -93,8 +93,9 @@ KNOWN_CRUTCHES = frozenset(
 # The brains a player may pick for Glitch (#434), as llama-swap ids, each
 # with a profile and a pinned request fixture. Code-owned: nothing outside
 # the list can be chosen. qwen38-27b, the slow "Deep" brain, joined as an
-# option without a gate run (#436).
-BRAIN_CHOICES = ("gemma-4-12b", "gemma-4-26b-a4b", "qwen38-27b")
+# option without a gate run (#436). qwen4-35b-a3b, the default since
+# 2026-12-05, gated 60/61 (docs/agent-evals.md).
+BRAIN_CHOICES = ("qwen4-35b-a3b", "gemma-4-12b", "gemma-4-26b-a4b", "qwen38-27b")
 
 
 @dataclass(frozen=True)

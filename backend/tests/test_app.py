@@ -240,7 +240,8 @@ def test_build_app_from_env_reads_the_planner_temperature(monkeypatch):
 
     monkeypatch.delenv("CHESSAPP_PLANNER_TEMPERATURE", raising=False)
     build_app_from_env()
-    assert captured["planner_temperature"] == 0.3  # gemma-4-12b's profile
+    # qwen4-35b-a3b's profile sets none: [sampling]'s.
+    assert captured["planner_temperature"] is None
 
     monkeypatch.setenv("CHESSAPP_PLANNER_TEMPERATURE", "1.0")
     build_app_from_env()
@@ -333,7 +334,7 @@ def test_build_app_from_env_defaults_match_the_agent_standard(monkeypatch):
     build_app_from_env()
 
     assert captured["base_url"] == DEFAULT_LLAMA_BASE_URL == "http://127.0.0.1:8200/v1"
-    assert captured["model"] == DEFAULT_MODEL == "gemma-4-12b"
+    assert captured["model"] == DEFAULT_MODEL == "qwen4-35b-a3b"
 
 
 # --- Direct mode is selectable ----------------------------------------------

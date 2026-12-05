@@ -383,7 +383,9 @@ evidence of a present live failure — and all nine came in 5/5 on both builds.
 
 ## Current baseline
 
-**Gate runs 2026-12-04 on qwen4-35b-a3b (a candidate, not shipped).**
+**Gate runs 2026-12-04 on qwen4-35b-a3b, the default since 2026-12-05.**
+`DEFAULT_MODEL` and `docker-compose.yml` name it; the gemma brains stay
+selectable.
 Qwen4-35B-A3B with thinking at `xhigh` on the planner and mover, no time limit
 anywhere (#587), its own sampling, the 12B's five crutches carried over
 unmeasured. Nothing in prompts or scenarios was tuned for it.
