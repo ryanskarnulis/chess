@@ -76,6 +76,30 @@ def test_a_command_reply_is_restored_to_a_tab_that_loads_later():
         }
 
 
+def test_a_keyed_commands_reply_names_its_key():
+    """#583: a handoff that gave up waiting knows its late reply by the
+    `Idempotency-Key` it was sent with, on the frame and on the snapshot; a
+    reply that came with no key carries none (see above)."""
+    with make_client(AgentResponse(text="You are black.")) as (client, ctx):
+        with client.websocket_connect("/ws") as ws:
+            receive_state(ws)
+            client.post(
+                "/api/command",
+                json={"text": "play as black", "origin": "handoff"},
+                headers={"Idempotency-Key": "k583"},
+            )
+            reply = receive(ws, "reply")["reply"]
+        restored = restored_reply(client)
+    expected = {
+        "text": "You are black.",
+        "game_id": ctx.session.game_id,
+        "seq": 1,
+        "idempotency_key": "k583",
+    }
+    assert reply == expected
+    assert restored == expected
+
+
 def test_the_board_document_stays_the_boards():
     """The reply is a frame of its own, never a key on the state document: a
     mutation's response *is* that document, and so is `GET /api/state`."""

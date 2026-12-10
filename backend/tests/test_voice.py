@@ -11,11 +11,13 @@ inject an `httpx.MockTransport`, so no live speech server is ever required
 import asyncio
 import json
 import threading
+from datetime import date
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from chessapp import voice as voice_module
 from chessapp.api import create_app
 from chessapp.brain import AgentResponse, ToolCall
 from chessapp.game import GameSession
@@ -426,6 +428,21 @@ def test_speakable_is_idempotent():
     mixed = "Rad1! Then O-O-O, then axb8=Q#. Game over: 1-0 (checkmate)."
     once = speakable(mixed)
     assert speakable(once) == once
+
+
+def test_speakable_says_dates_as_words_before_chess(monkeypatch):
+    # The fleet client's spoken dates (project-command-center#543): a date is
+    # never sounded out as digits and "minus", nor read as a result or squares.
+    class Nov20(date):
+        @classmethod
+        def today(cls):
+            return cls(2026, 11, 20)
+
+    monkeypatch.setattr(voice_module, "date", Nov20)
+    assert speakable("Started 2026-11-22. exd4.") == (
+        "Started November 22nd. e takes d 4."
+    )
+    assert speakable("from 2010-01-05, 1-0") == "from January 5th, 2010, white wins"
 
 
 def test_speak_sends_the_speakable_rendering():

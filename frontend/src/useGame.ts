@@ -181,9 +181,13 @@ export interface UseGame {
    * it did not (agent unavailable, model down, timed out, refused as stale) —
    * the caller keeps the request and offers a retry. `key` is the request's
    * idempotency key, the same on every retry, so a retry of a turn that did
-   * run is answered from it rather than run twice (#553).
+   * run is answered from it rather than run twice (#553). `spoken` is
+   * conductor's mark that the person said the request aloud (#583): an
+   * attempt whose answer never comes back leaves the reply owed, and when it
+   * lands over the socket — the reply frame naming this key, no other — it
+   * is spoken once, if spoken replies are on.
    */
-  sendHandoff: (text: string, key: string) => Promise<boolean>
+  sendHandoff: (text: string, key: string, spoken?: boolean) => Promise<boolean>
   /**
    * The PGN the latest reply exported, or null when it exported none. It
    * belongs to the reply it arrived with: the next command (or a new game)
@@ -282,12 +286,53 @@ export function useGame(): UseGame {
     setReply({ text, gameId: stateRef.current?.game_id })
   }, [])
 
-  /** Show a reply the server kept or broadcast — unless it is one already seen. */
-  const adoptReply = useCallback((next: PanelReply) => {
-    if (next.seq <= replySeqRef.current) return
-    replySeqRef.current = next.seq
-    setReply({ text: next.text, gameId: next.game_id })
+  // The server's voice-output setting, for callbacks outside the render cycle.
+  const voiceOutputRef = useRef<boolean | null>(null)
+  // A spoken handoff's reply this tab still owes the person's ears (#583). A
+  // handoff's answer can fail to come back (the connection dropped, a proxy
+  // gave up) while the backend finishes the turn and broadcasts the reply. Only
+  // the tab that handed the request off, and only for a request said aloud,
+  // speaks it, matched by the frame's `idempotency_key`. While an attempt is in
+  // flight its answer speaks (or not) as any turn's does, so a reply frame seen
+  // meanwhile is only kept (`heard`): spoken if that attempt then misses,
+  // dropped if it answers.
+  const owedSpeechRef = useRef<{ key: string; waiting: boolean; heard: string | null } | null>(
+    null,
+  )
+
+  /** Say a late handoff reply — once, and only while spoken replies are on. */
+  const speakOwed = useCallback((text: string) => {
+    owedSpeechRef.current = null
+    if (voiceOutputRef.current === true && text) void playText(text)
   }, [])
+
+  /** Show a reply the server kept or broadcast — unless it is one already seen. */
+  const adoptReply = useCallback(
+    (next: PanelReply) => {
+      if (next.seq <= replySeqRef.current) return
+      replySeqRef.current = next.seq
+      setReply({ text: next.text, gameId: next.game_id })
+      const owed = owedSpeechRef.current
+      if (owed === null || next.idempotency_key !== owed.key) return
+      if (owed.waiting) owed.heard = next.text
+      else speakOwed(next.text)
+    },
+    [speakOwed],
+  )
+
+  /** A keyed command came back, or didn't (#583). An answer settles what the
+   * attempt owed: its response speaks as any turn's. A miss owes the reply to
+   * the socket, at once if its frame already came. */
+  const settleOwedSpeech = useCallback(
+    (key: string, answered: boolean) => {
+      const owed = owedSpeechRef.current
+      if (owed === null || owed.key !== key) return
+      if (answered) owedSpeechRef.current = null
+      else if (owed.heard !== null) speakOwed(owed.heard)
+      else owed.waiting = false
+    },
+    [speakOwed],
+  )
 
   const setView = useCallback((ply: number | null) => {
     viewPlyRef.current = ply
@@ -344,6 +389,7 @@ export function useGame(): UseGame {
    * another device); a no-op when nothing is playing (#576). */
   const adoptVoiceOutput = useCallback((enabled: boolean) => {
     if (!enabled) stopPlayback()
+    voiceOutputRef.current = enabled
     setVoiceOutputState(enabled)
   }, [])
 
@@ -707,6 +753,9 @@ export function useGame(): UseGame {
           interaction,
           options,
         )
+        if (options?.idempotencyKey !== undefined) {
+          settleOwedSpeech(options.idempotencyKey, response !== null)
+        }
         if (response) {
           if (isStaleStateResponse(response)) {
             apply(response.state)
@@ -769,7 +818,7 @@ export function useGame(): UseGame {
       }
       return ran
     },
-    [apply, adoptVoiceOutput, refreshColdBrain, setCommentary],
+    [apply, adoptVoiceOutput, refreshColdBrain, setCommentary, settleOwedSpeech],
   )
 
   const sendCommand = useCallback(
@@ -780,11 +829,15 @@ export function useGame(): UseGame {
   )
 
   const sendHandoff = useCallback(
-    (text: string, key: string) =>
-      runCommand(text, undefined, {
+    (text: string, key: string, spoken = false) => {
+      // Each attempt starts owing nothing it has seen: its own answer, or its
+      // miss, settles it (`settleOwedSpeech`).
+      owedSpeechRef.current = spoken ? { key, waiting: true, heard: null } : null
+      return runCommand(text, undefined, {
         origin: 'handoff',
         idempotencyKey: key,
-      }),
+      })
+    },
     [runCommand],
   )
 
