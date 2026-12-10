@@ -4,12 +4,14 @@ The client itself — the OpenAI-audio wire calls, typed errors, factory — is
 the vendored `speech_client` (canonical in `../speech/client/python/`, per the
 fleet voice contract `../agent-standard/voice.md`). This module holds what is
 chess's own: the whisper prompt, the transcript normalizer and the
-SAN-to-spoken-chess renderer, bundled as `VOCABULARY` for the client.
+SAN-to-spoken-chess renderer (over the client's spoken dates), bundled as
+`VOCABULARY` for the client.
 """
 
 import re
+from datetime import date
 
-from chessapp.speech_client import Vocabulary
+from chessapp.speech_client import Vocabulary, speakable_dates
 
 # Whisper conditions on this prompt as if it preceded the audio, biasing
 # recognition toward its vocabulary ("knight" over "night") and mimicking its
@@ -115,9 +117,12 @@ def _spoken_san(m: re.Match[str]) -> str:
 def speakable(text: str) -> str:
     """Re-render chess notation as the spoken chess a TTS can say: SAN tokens
     ("exd4" → "e takes d 4", "O-O" → "castles kingside"), bare squares, and
-    game results ("1-0" → "white wins"). Deterministic and idempotent; prose
+    game results ("1-0" → "white wins"), after the fleet client's spoken
+    dates ("2026-11-22" → "November 22nd", the year only when it isn't this
+    one; project-command-center#543). Deterministic and idempotent; prose
     passes through untouched. Applied to the audio copy only — the bubble
     keeps real SAN."""
+    text = speakable_dates(text, today=date.today())
     text = _RESULT.sub(lambda m: _RESULT_WORDS[m.group(1)], text)
     return _SAN.sub(_spoken_san, text)
 
