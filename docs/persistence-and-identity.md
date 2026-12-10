@@ -197,6 +197,10 @@ they last the process, and a retry after a restart runs again. Past 24 hours,
 or 64 newer keys, a key is forgotten and its words run as new. No key is the
 old behaviour.
 
+A keyed command's reply frame names its key (`idempotency_key`, #583), so a
+spoken handoff whose answer was lost speaks its own late reply and no other
+(`docs/turn-coordinator.md`, "Live progress").
+
 ## Game identity
 
 `state.game_id` names the game on the board (`GameSession.game_id`, 32 hex

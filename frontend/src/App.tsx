@@ -27,6 +27,12 @@ const INTENT_KEY_PARAM = 'intent_key'
 // hand-edited one that is anything else is replaced, not sent.
 const INTENT_KEY_PATTERN = /^[A-Za-z0-9_-]{1,64}$/
 
+// Conductor's mark that the person said the request aloud (`spoken=1`, #583):
+// its reply is owed to their ears even when the answer to this page is lost
+// and the reply arrives over the socket. Only this tab owes it, and only
+// beside an intent.
+const SPOKEN_PARAM = 'spoken'
+
 function replaceUrl(url: URL) {
   window.history.replaceState({}, '', url.pathname + url.search + url.hash)
 }
@@ -51,6 +57,7 @@ function dropIntentParam() {
   const url = new URL(window.location.href)
   url.searchParams.delete('intent')
   url.searchParams.delete(INTENT_KEY_PARAM)
+  url.searchParams.delete(SPOKEN_PARAM)
   replaceUrl(url)
 }
 
@@ -133,7 +140,7 @@ function App() {
   // the backend, where a timed-out attempt may still have run.
   const intentStarted = useRef(false)
   const intentBusy = useRef(false)
-  const intentOwed = useRef<{ text: string; key: string } | null>(null)
+  const intentOwed = useRef<{ text: string; key: string; spoken: boolean } | null>(null)
   const [intentFailed, setIntentFailed] = useState(false)
   const runIntent = useCallback(async () => {
     const owed = intentOwed.current
@@ -142,7 +149,7 @@ function App() {
     setIntentFailed(false)
     let ran = false
     try {
-      ran = await sendHandoff(owed.text, owed.key)
+      ran = await sendHandoff(owed.text, owed.key, owed.spoken)
     } finally {
       intentBusy.current = false
     }
@@ -161,13 +168,18 @@ function App() {
   useEffect(() => {
     if (intentStarted.current) return
     intentStarted.current = true
-    const intent = new URLSearchParams(window.location.search).get('intent')?.trim() ?? ''
+    const params = new URLSearchParams(window.location.search)
+    const intent = params.get('intent')?.trim() ?? ''
     if (!intent) {
       // Nothing to send: scrub whatever else rode in on the query.
       if (window.location.search) window.history.replaceState({}, '', window.location.pathname)
       return
     }
-    intentOwed.current = { text: intent.slice(0, MAX_INTENT_LENGTH), key: intentKey() }
+    intentOwed.current = {
+      text: intent.slice(0, MAX_INTENT_LENGTH),
+      key: intentKey(),
+      spoken: params.get(SPOKEN_PARAM) === '1',
+    }
     void runIntent()
   }, [runIntent])
   // The post-game screen shows whenever the game is over and the player

@@ -443,6 +443,57 @@ describe('conductor handoff (?intent=)', () => {
     await new Promise((resolve) => setTimeout(resolve, 20))
     expect(commandCalls()).toHaveLength(1)
   })
+
+  // Conductor marks a handoff said aloud with `spoken=1` (#583): its reply is
+  // owed to the person's ears even when the answer never comes back to this tab.
+  describe('a spoken handoff (spoken=1)', () => {
+    /** Spoken replies on; the handoff's connection drops; returns its key. */
+    async function handedOffAndDropped(search: string) {
+      const { playText } = await import('./tts')
+      vi.mocked(playText).mockClear()
+      const respond = fetchMock.getMockImplementation()!
+      fetchMock.mockImplementation((url: string) => {
+        const path = String(url)
+        if (path.includes('/api/command')) return Promise.reject(new TypeError('network error'))
+        if (path.includes('/api/settings'))
+          return Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve({ verbosity: 'normal', voice_output: true, tier: 'casual' }),
+          })
+        return respond(url)
+      })
+      window.history.replaceState({}, '', search)
+      render(<App />)
+      await screen.findByRole('alert')
+      return { key: commandKey(0), playText: vi.mocked(playText) }
+    }
+    const lateReply = (key: string) => ({
+      type: 'reply',
+      reply: { text: 'You are black.', game_id: served.game_id, seq: 1, idempotency_key: key },
+    })
+
+    it('speaks the late reply to its own request, once', async () => {
+      const { key, playText } = await handedOffAndDropped('/?intent=play%20as%20black&spoken=1')
+      // The mark stays beside the words until they are answered, so a reload keeps it.
+      expect(new URLSearchParams(window.location.search).get('spoken')).toBe('1')
+      FakeWebSocket.instances[0].emit(lateReply(key))
+      expect(playText).toHaveBeenCalledTimes(1)
+      expect(playText).toHaveBeenCalledWith('You are black.')
+    })
+
+    it('only shows it when the handoff was typed', async () => {
+      const { key, playText } = await handedOffAndDropped('/?intent=play%20as%20black')
+      FakeWebSocket.instances[0].emit(lateReply(key))
+      expect(await screen.findByText('You are black.')).toBeInTheDocument()
+      expect(playText).not.toHaveBeenCalled()
+    })
+
+    it('drops the mark with the words', async () => {
+      window.history.replaceState({}, '', '/?intent=play%20e4&spoken=1')
+      render(<App />)
+      await waitFor(() => expect(window.location.search).toBe(''))
+    })
+  })
 })
 
 describe('App layout', () => {

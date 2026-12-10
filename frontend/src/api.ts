@@ -56,6 +56,9 @@ export interface PanelReply {
   text: string
   game_id: string
   seq: number
+  /** The `Idempotency-Key` of the command that said it, when it had one
+   * (#583): how a spoken handoff that gave up waiting knows its own reply. */
+  idempotency_key?: string
 }
 
 export interface MoveResponse {
