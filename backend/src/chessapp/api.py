@@ -1736,13 +1736,19 @@ def create_app(
             return None
         return dict(reply)
 
-    def _publish_reply(text: str) -> None:
+    def _publish_reply(text: str, key: str | None = None) -> None:
         """Record the reply the panel just showed and send it to every client,
         behind the board it was about (one queue, so in that order). Called
-        under the mutation lock, which is what orders `seq`."""
+        under the mutation lock, which is what orders `seq`.
+
+        `key` is the `Idempotency-Key` of the command that said it (#583): the
+        tab that handed off a spoken request whose answer never came back
+        matches it to speak this reply when it lands late, and no other."""
         nonlocal panel_reply
         seq = panel_reply["seq"] + 1 if panel_reply is not None else 1
         panel_reply = {"text": text, "game_id": ctx.session.game_id, "seq": seq}
+        if key is not None:
+            panel_reply["idempotency_key"] = key
         broadcaster.publish({"type": "reply", "reply": dict(panel_reply)})
 
     # The settings document every client last heard, so a change is sent once
@@ -3643,7 +3649,7 @@ def create_app(
             started = True
 
         try:
-            response = await _panel_command(request, on_start=_started)
+            response = await _panel_command(request, on_start=_started, key=key)
         except BaseException:
             # Refused before the turn opened (stale, wrong game): nothing ran,
             # so a retry may run it. Past that, it may have touched the board.
@@ -3700,10 +3706,13 @@ def create_app(
         }
 
     async def _panel_command(
-        request: CommandRequest, on_start: Callable[[], None] | None = None
+        request: CommandRequest,
+        on_start: Callable[[], None] | None = None,
+        key: str | None = None,
     ) -> dict[str, Any]:
         """One panel command, run. `on_start` fires once the mutation guard
-        has accepted it, the line before which nothing can have run."""
+        has accepted it, the line before which nothing can have run; `key`,
+        its `Idempotency-Key`, rides its reply frame (#583)."""
         async with _mutation(request.version, request.game_id):
             if on_start is not None:
                 on_start()
@@ -3724,7 +3733,7 @@ def create_app(
                 request.text, outcome.memory, shown=outcome.commentary
             )
             if outcome.commentary:
-                _publish_reply(outcome.commentary)
+                _publish_reply(outcome.commentary, key)
         _publish_settings()
         return _command_response(
             outcome.commentary,

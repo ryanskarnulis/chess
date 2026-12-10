@@ -1572,6 +1572,158 @@ describe('useGame', () => {
     })
   })
 
+  // --- a spoken handoff's late reply (#583) -----------------------------
+  //
+  // Conductor marks a handoff the person said aloud (`spoken=1`). When its
+  // answer never comes back (the connection dropped) but the backend finishes
+  // anyway, the reply frame naming the handoff's key is spoken by this tab, once.
+
+  describe("a spoken handoff whose answer never came back", () => {
+    const KEY = 'k583'
+    const lateReply = (text: string, seq: number, idempotency_key?: string) => ({
+      type: 'reply',
+      reply: { text, game_id: 'g1', seq, ...(idempotency_key ? { idempotency_key } : {}) },
+    })
+    const spokenAnswer = (replayed = false) => ({
+      ok: true,
+      json: () =>
+        Promise.resolve({
+          commentary: 'You are black.',
+          tool_results: [],
+          state: state({ version: 2, game_id: 'g1' }),
+          speak: true,
+          ...(replayed ? { replayed } : {}),
+        }),
+    })
+
+    // The command in flight: `drop` loses its connection, `answer` replies.
+    let drop: () => void = () => {}
+    let answer: () => void = () => {}
+
+    /** The board loads with spoken replies `voice`; every command waits on
+     * the test's `drop` or `answer`. */
+    async function onBoard(voice = true) {
+      const { playText } = await import('./tts')
+      vi.mocked(playText).mockClear()
+      fetchMock.mockImplementation((url: string) => {
+        const path = String(url)
+        if (path.includes('/api/command'))
+          return new Promise((resolve, reject) => {
+            drop = () => reject(new TypeError('network error'))
+            answer = () => resolve(spokenAnswer())
+          })
+        if (path.includes('/api/settings'))
+          return jsonResponse({ verbosity: 'normal', voice_output: voice, tier: 'casual' })
+        return jsonResponse(state({ game_id: 'g1' }))
+      })
+      const hook = renderHook(() => useGame())
+      await waitFor(() => expect(hook.result.current.voiceOutput).toBe(voice))
+      return { ...hook, playText: vi.mocked(playText), socket: FakeWebSocket.instances[0] }
+    }
+
+    /** Hand the request off; `then` settles it (drop or answer). */
+    async function handOff(result: GameHook, spoken: boolean, then: () => void) {
+      let pending: Promise<boolean> = Promise.resolve(false)
+      act(() => {
+        pending = result.current.sendHandoff('play as black', KEY, spoken)
+      })
+      let ran: boolean | null = null
+      await act(async () => {
+        then()
+        ran = await pending
+      })
+      return ran
+    }
+
+    it('speaks the reply once when it lands late', async () => {
+      const { result, playText, socket } = await onBoard()
+      expect(await handOff(result, true, () => drop())).toBe(false)
+      expect(playText).not.toHaveBeenCalled()
+      act(() => socket.emit(lateReply('You are black.', 1, KEY)))
+      expect(result.current.commentary).toBe('You are black.')
+      expect(playText).toHaveBeenCalledTimes(1)
+      expect(playText).toHaveBeenCalledWith('You are black.')
+      // A reconnect's snapshot re-sends it, and nothing under the key is owed
+      // any more: neither is spoken again.
+      act(() => socket.emit(lateReply('You are black.', 1, KEY)))
+      act(() => socket.emit(lateReply('Again.', 2, KEY)))
+      expect(playText).toHaveBeenCalledTimes(1)
+    })
+
+    it('does not speak a late reply when the handoff was not marked spoken', async () => {
+      const { result, playText, socket } = await onBoard()
+      await handOff(result, false, () => drop())
+      act(() => socket.emit(lateReply('You are black.', 1, KEY)))
+      expect(result.current.commentary).toBe('You are black.')
+      expect(playText).not.toHaveBeenCalled()
+    })
+
+    it("never speaks another command's reply, even while one is owed", async () => {
+      const { result, playText, socket } = await onBoard()
+      await handOff(result, true, () => drop())
+      act(() => socket.emit(lateReply('Another tab asked this.', 1)))
+      act(() => socket.emit(lateReply('So did this one.', 2, 'other-key')))
+      expect(result.current.commentary).toBe('So did this one.')
+      expect(playText).not.toHaveBeenCalled()
+      // Its own reply is still owed.
+      act(() => socket.emit(lateReply('You are black.', 3, KEY)))
+      expect(playText).toHaveBeenCalledTimes(1)
+    })
+
+    it('keeps quiet when spoken replies are off', async () => {
+      const { result, playText, socket } = await onBoard(false)
+      await handOff(result, true, () => drop())
+      act(() => socket.emit(lateReply('You are black.', 1, KEY)))
+      expect(result.current.commentary).toBe('You are black.')
+      expect(playText).not.toHaveBeenCalled()
+    })
+
+    it('speaks at the miss a reply whose frame beat it', async () => {
+      const { result, playText, socket } = await onBoard()
+      await handOff(result, true, () => {
+        // The turn finished and broadcast; then its response was lost.
+        socket.emit(lateReply('You are black.', 1, KEY))
+        expect(playText).not.toHaveBeenCalled()
+        drop()
+      })
+      expect(playText).toHaveBeenCalledTimes(1)
+      expect(playText).toHaveBeenCalledWith('You are black.')
+    })
+
+    it('does not speak again a reply its own answer already spoke', async () => {
+      const { result, playText, socket } = await onBoard()
+      expect(
+        await handOff(result, true, () => {
+          // The broadcast lands before the response, as the backend sends them.
+          socket.emit(lateReply('You are black.', 1, KEY))
+          answer()
+        }),
+      ).toBe(true)
+      expect(playText).toHaveBeenCalledTimes(1)
+      expect(playText).toHaveBeenCalledWith('You are black.', expect.anything())
+      // Nothing is owed after an answer: a re-sent frame stays silent.
+      act(() => socket.emit(lateReply('You are black.', 2, KEY)))
+      expect(playText).toHaveBeenCalledTimes(1)
+    })
+
+    it('leaves a retry that replays the reply to speak it, and nothing else', async () => {
+      const { result, playText, socket } = await onBoard()
+      await handOff(result, true, () => drop())
+      fetchMock.mockImplementation((url: string) =>
+        String(url).includes('/api/command')
+          ? Promise.resolve(spokenAnswer(true))
+          : jsonResponse(state({ game_id: 'g1' })),
+      )
+      await act(async () => {
+        await result.current.sendHandoff('play as black', KEY, true)
+      })
+      expect(playText).toHaveBeenCalledTimes(1)
+      // The first run's frame, arriving after the retry answered, is not owed.
+      act(() => socket.emit(lateReply('You are black.', 1, KEY)))
+      expect(playText).toHaveBeenCalledTimes(1)
+    })
+  })
+
   // --- the PGN a reply exported ------------------------------------------
   //
   // The notation is no longer in the words: `export_pgn`'s description tells

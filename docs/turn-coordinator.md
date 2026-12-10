@@ -314,7 +314,11 @@ it is about, and again after the connect snapshot, so a reload or a second tab
 shows what Glitch last said rather than "Your move.". Only the panel's own
 turns (a command, a drag) set it; a client shows it
 only while `game_id` is the board's, and `seq` keeps a re-sent reply from
-replacing a newer one. `type: "settings"` carries the `GET /api/settings`
+replacing a newer one. A reply to a keyed command adds its `idempotency_key`
+(#583): a conductor handoff marked `spoken=1` whose answer never came back
+(the connection dropped) speaks the frame naming its key, once, if spoken
+replies are on; no other tab, and no other reply, is spoken that way.
+`type: "settings"` carries the `GET /api/settings`
 document whenever a settings endpoint or a command turn changed it, so every
 tab's controls follow a change made elsewhere. Neither is a key on the state
 document: that is every mutation's response, and stays the board's.
