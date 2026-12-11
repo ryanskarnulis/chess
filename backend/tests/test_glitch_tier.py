@@ -189,8 +189,8 @@ def test_a_failed_mover_falls_back_to_the_engine_and_says_so(kind):
     }
     game = chess.pgn.read_game(io.StringIO(ctx.session.export_pgn()))
     moves = list(game.mainline())
-    assert moves[1].comment.startswith("Glitch's mover failed")
-    assert moves[0].comment == ""
+    assert moves[1].comments[0].startswith("Glitch's mover failed")
+    assert moves[0].comments == []
 
 
 def test_with_no_mover_at_all_the_fallback_is_still_marked():
