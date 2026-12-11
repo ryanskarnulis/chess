@@ -532,7 +532,7 @@ class GameSession:
         if self._notes:
             for ply, node in enumerate(game.mainline()):
                 if ply in self._notes:
-                    node.comment = self._notes[ply]
+                    node.comments = [self._notes[ply]]
         for tag, value in (headers or {}).items():
             game.headers[tag] = value
         outcome = self.outcome()
