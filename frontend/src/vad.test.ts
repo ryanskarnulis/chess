@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { createVad, staleChunkReload } from './vad'
+import { createVad, staleChunkReload, type Vad } from './vad'
 import { MicVAD } from '@ricky0123/vad-web'
 
 // The real library spins up an AudioWorklet + WASM Silero model — none of
@@ -55,12 +55,12 @@ describe('createVad', () => {
   })
 
   it('exposes pause/resume/destroy on the underlying VAD', async () => {
-    const vad = await createVad({ onSpeechStart: vi.fn(), onSpeechEnd: vi.fn() })
-    vad!.pause()
+    const vad = (await createVad({ onSpeechStart: vi.fn(), onSpeechEnd: vi.fn() })) as Vad
+    vad.pause()
     expect(fakeVad.pause).toHaveBeenCalled()
-    vad!.resume()
+    vad.resume()
     expect(fakeVad.start).toHaveBeenCalled()
-    vad!.destroy()
+    vad.destroy()
     expect(fakeVad.destroy).toHaveBeenCalled()
   })
 
