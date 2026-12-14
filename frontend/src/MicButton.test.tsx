@@ -7,7 +7,18 @@ import { createVad, type SpeechEvents, type Vad } from './vad'
 
 // Mobile browsers only allow playback primed inside a user gesture; the mic
 // tap is the last gesture before the agent's spoken reply, so it must unlock.
-vi.mock('./tts', () => ({ unlockAudio: vi.fn(), audioIdle: vi.fn(async () => {}) }))
+// The rest of tts is stubbed quiet: nothing plays here, so nothing to stop,
+// and no transcript is an echo of a reply.
+vi.mock('./tts', () => ({
+  unlockAudio: vi.fn(),
+  audioIdle: vi.fn(async () => {}),
+  stopPlayback: vi.fn(),
+  takeHeard: vi.fn(() => null),
+  startVoiceSession: vi.fn(),
+  endVoiceSession: vi.fn(),
+  spokenSince: vi.fn(() => []),
+  isEcho: vi.fn(() => false),
+}))
 
 // The real VAD needs an AudioWorklet + WASM model; the wrapper is mocked so
 // tests can fire speech events by hand and simulate load failure.
