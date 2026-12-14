@@ -27,7 +27,8 @@ ruff format .                                        # auto-format
 CHESSAPP_TRACE_PATH=/tmp/turns.jsonl chessapp        # trace every agent turn
 CHESSAPP_CONTEXT_PATH=/tmp/ctx.jsonl chessapp         # exact bytes of every model call
 python scripts/watch_context.py /tmp/ctx.jsonl --trace /tmp/turns.jsonl   # watch them live
-CHESSAPP_AGENT_EVALS=1 pytest tests/test_agent_evals.py -v -s   # live-model evals (needs GPU)
+CHESSAPP_AGENT_EVALS=1 pytest tests/test_agent_evals.py -v -s   # live-model evals, full suite (needs GPU)
+CHESSAPP_AGENT_EVALS=1 pytest tests/test_agent_evals.py -m smoke -v -s   # smoke set (docs/agent-evals.md)
 CHESSAPP_ANSWER_EVALS=1 pytest tests/test_answer_reader_live.py -v -s   # confirmation reader: verdict agreement on yes/no/neither paraphrases (needs GPU)
 CHESSAPP_AGENT_FRONTIER=1 pytest tests/test_agent_frontier.py -v -s   # frontier: held-out, one sample per wording; scored, never gated (docs/agent-frontier.md)
 python scripts/frontier_report.py trend                  # frontier history, per split
@@ -87,13 +88,21 @@ Frontend: `npm run lint`, `npm test`, `npm run build` from `frontend/`.
 - **Tests ship with changes.** The deterministic core stays thoroughly
   tested; agent behavior is tested at the tool boundary, never against live
   LLM output.
-- **Eval gate:** a change to prompts, the model, or the agent loop runs the
-  eval suite before merge and must not regress the recorded baseline
-  (`docs/agent-evals.md`). Evals stay a manual local command — never in CI.
-  `long_capture` is release-blocking: a change that sends it red does not
-  merge. Never re-attempt tool-schema minimization on gemma-4-12b (stripping
-  pydantic keys collapses `undo_and_replace`); re-test only if the brain model
-  changes. Details: `docs/agent-evals.md` "Standing results".
+- **Eval gate:** a change runs only the evals it can reach, by level
+  (`../agent-standard/eval-scope.md`; scenarios, tags and the smoke set in
+  `docs/agent-evals.md`). Level 0, a change that never alters what the model
+  is sent: `pytest tests/test_profile_bytes.py` passing unchanged (the real
+  requests of every phase, per model; the mover has `test_mover_bytes.py`),
+  no live evals. Level 1: the scenarios tagged with the paths it reaches plus
+  the smoke set, `-m "touches(PATH=True) or smoke"`. Level 2 (a core prompt,
+  tool list or schema, or the loop) and 3 (a model, a sampling profile,
+  `agentkit/`, `evalstats.py`): the full suite. Never regress the recorded
+  baseline, and the PR states its level and what ran. Evals stay a manual
+  local command, never in CI. `long_capture` is release-blocking: a change
+  that sends it red does not merge (it is in the smoke set). Never re-attempt
+  tool-schema minimization on gemma-4-12b (stripping pydantic keys collapses
+  `undo_and_replace`); re-test only if the brain model changes. Details:
+  `docs/agent-evals.md` "Standing results".
 
 ## Debugging agent behavior
 

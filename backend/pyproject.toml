@@ -38,7 +38,7 @@ chessapp = "chessapp.app:main"
 
 [project.optional-dependencies]
 dev = [
-    "pytest>=8",
+    "pytest>=8.3",  # -m matches a marker's keyword arguments (eval scope)
     "pytest-cov>=5",
     # The MCP server tests drive FastMCP's async ClientSession over an
     # in-memory transport (the real request/validation/serialization path,
@@ -63,6 +63,10 @@ testpaths = ["tests"]
 pythonpath = ["scripts", "."]
 addopts = "-q"
 asyncio_mode = "auto"
+markers = [
+    "touches(**paths): the paths an agent-eval scenario can reach, as keyword flags; select with -m 'touches(planner=True)' (docs/agent-evals.md)",
+    "smoke: the agent-eval smoke set, one scenario per main route (docs/agent-evals.md)",
+]
 
 [tool.ruff]
 target-version = "py312"
