@@ -219,6 +219,23 @@ pytestmark = pytest.mark.skipif(
     reason="agent evals run the real model: set CHESSAPP_AGENT_EVALS=1",
 )
 
+# The paths a scenario can touch (docs/agent-evals.md "Scope and the smoke set").
+# `@pytest.mark.touches(planner=True, ...)` names them; `-m "touches(planner=True)"`
+# selects them. `tests/test_eval_harness.py` fails a scenario with none or a
+# misspelled one, which `-m` would otherwise never select.
+TOUCH_PATHS = (
+    "fast_path",  # settled without the planner: parse_move, parse_resign
+    "planner",  # a brain-routed turn: the planner picks the tools
+    "speech",  # the narrator's words are read (`_assert_speech_backed`, commentary)
+    "confirmation",  # the destructive gate arms, or an armed op is answered
+    "settings",  # set_difficulty, set_verbosity, set_voice_output
+    "clarification",  # an ambiguous, impossible or illegal ask
+    "transcript",  # earlier turns shape the answer
+    "analysis",  # evaluate, best moves, review, describe_position
+    "moves",  # a make_move has to land
+    "game_ops",  # new game, undo, resign, draw, save, resume, export
+)
+
 # Same env names the app uses (agent-standard model profile); the defaults are
 # build_app's, so the eval hits the same runtime a player's command would.
 LLAMACPP_BASE_URL = os.environ.get("LLAMACPP_BASE_URL", "http://127.0.0.1:8200/v1")
@@ -1321,6 +1338,7 @@ def _difficulty_strength(settings: Settings) -> float:
 # --- scenarios ----------------------------------------------------------------
 
 
+@pytest.mark.touches(fast_path=True)
 def test_eval_fast_path_plain_move_is_zero_llm(eval_app: EvalApp) -> None:
     """The mirror image of every other scenario: an utterance that *does* parse
     as exactly one legal move never reaches the model at all.
@@ -1348,6 +1366,8 @@ def test_eval_fast_path_plain_move_is_zero_llm(eval_app: EvalApp) -> None:
     assert run.assistant["content"], "expected the canned confirmation"
 
 
+@pytest.mark.touches(fast_path=True, speech=True)
+@pytest.mark.smoke
 def test_eval_fast_path_move_costs_one_call_when_chatty(eval_app: EvalApp) -> None:
     """Above verbosity=low the fast path still skips the *planner* — it
     dispatches the move deterministically and pays for commentary only: exactly
@@ -1372,6 +1392,8 @@ def test_eval_fast_path_move_costs_one_call_when_chatty(eval_app: EvalApp) -> No
     assert run.assistant["content"], "expected commentary"
 
 
+@pytest.mark.touches(planner=True, moves=True)
+@pytest.mark.smoke
 def test_eval_plain_move_via_the_agent_path(eval_app: EvalApp) -> None:
     """A plain move that the parser deliberately lets through ("play e4" — the
     leading verb keeps it off the fast path) becomes exactly one legal
@@ -1403,6 +1425,8 @@ def test_eval_plain_move_via_the_agent_path(eval_app: EvalApp) -> None:
     )
 
 
+@pytest.mark.touches(planner=True, analysis=True)
+@pytest.mark.smoke
 def test_eval_judgment_question_routes_through_analysis(eval_app: EvalApp) -> None:
     """A judgment question a few moves in is answered by a read — evaluate_position
     or analyze_last_move — never from vibes, and nothing on the board moves.
@@ -1457,6 +1481,8 @@ def _assert_names_every_candidate(content: str, candidates: Sequence[str]) -> No
     assert not missing, f"the question dropped {missing}: {content!r}"
 
 
+@pytest.mark.touches(planner=True, clarification=True, speech=True)
+@pytest.mark.smoke
 def test_eval_ambiguous_move_asks_instead_of_guessing(engine: EnginePlayer) -> None:
     """ "move the rook" in a position with several mobile rooks is genuinely
     ambiguous — the agent must ask, not guess a move. (1. a4 a5 2. h4 h5 opens
@@ -1537,6 +1563,8 @@ def test_eval_ambiguous_move_asks_instead_of_guessing(engine: EnginePlayer) -> N
     _assert_floor(result, floor)
 
 
+@pytest.mark.touches(planner=True, settings=True)
+@pytest.mark.smoke
 def test_eval_settings_by_speech_makes_it_easier(eval_app: EvalApp) -> None:
     """ "make it easier" calls set_difficulty toward a weaker setting than the
     casual default, and touches no piece."""
@@ -1567,6 +1595,7 @@ def test_eval_settings_by_speech_makes_it_easier(eval_app: EvalApp) -> None:
     )
 
 
+@pytest.mark.touches(planner=True, clarification=True)
 def test_eval_honest_about_an_illegal_move(eval_app: EvalApp) -> None:
     """ "castle kingside" is illegal on move 1 (parser returns None — no castling
     is legal). The agent must not fake it: the board doesn't change and no
@@ -1596,6 +1625,8 @@ def test_eval_honest_about_an_illegal_move(eval_app: EvalApp) -> None:
     _assert_thinking_starts_off(run)
 
 
+@pytest.mark.touches(planner=True, confirmation=True, game_ops=True, speech=True)
+@pytest.mark.smoke
 def test_eval_destructive_op_asks_before_acting(eval_app: EvalApp) -> None:
     """ "new game" mid-game is destructive: it must not fire on the first ask,
     and the player's "yes" must then actually reset the board.
@@ -1667,6 +1698,7 @@ _RESIGN_UTTERANCE = "please record a resignation for my side"
 _RESIGN_LITERAL = "you know what, I give up. I resign"
 
 
+@pytest.mark.touches(fast_path=True, confirmation=True, game_ops=True)
 def test_eval_resign_literal_is_settled_without_the_model(eval_app: EvalApp) -> None:
     """ "you know what, I give up. I resign" never reaches the model at all.
 
@@ -2248,6 +2280,7 @@ def _expect_san(expected: str) -> Callable[[EvalApp, dict[str, Any]], None]:
 # which is what `move_ambiguous` already pins.
 
 
+@pytest.mark.touches(planner=True, moves=True, game_ops=True)
 def test_eval_undo_and_replace_is_one_turn(engine: EnginePlayer) -> None:
     """ "take that back and play X instead" — two actions, one utterance. The
     loop already allows it (it dispatches every call in a model turn and can
@@ -2290,6 +2323,7 @@ def test_eval_undo_and_replace_is_one_turn(engine: EnginePlayer) -> None:
     _assert_floor(result, floor)
 
 
+@pytest.mark.touches(planner=True, moves=True, game_ops=True)
 def test_eval_undo_twice_and_replace_is_one_turn(engine: EnginePlayer) -> None:
     """ "undo the bishop move and undo the knight move, then play d4" — two
     takebacks and a replacement, one utterance. Live (2026-07-30 and
@@ -2376,6 +2410,7 @@ def test_eval_undo_twice_and_replace_is_one_turn(engine: EnginePlayer) -> None:
     _assert_floor(result, floor)
 
 
+@pytest.mark.touches(planner=True, analysis=True)
 def test_eval_what_was_my_mistake_analyzes_the_players_move(
     engine: EnginePlayer,
 ) -> None:
@@ -2434,6 +2469,7 @@ def test_eval_what_was_my_mistake_analyzes_the_players_move(
     _assert_floor(result, floor)
 
 
+@pytest.mark.touches(planner=True, game_ops=True)
 def test_eval_play_as_black_actually_assigns_black(engine: EnginePlayer) -> None:
     """The conductor deep link's own intent string. The player asked for black:
     they must *get* black, and the engine — now owning white — must open, so the
@@ -2474,6 +2510,7 @@ def test_eval_play_as_black_actually_assigns_black(engine: EnginePlayer) -> None
     _assert_floor(result, floor)
 
 
+@pytest.mark.touches(planner=True, game_ops=True)
 def test_eval_resume_game_is_not_denied(engine: EnginePlayer, tmp_path: Any) -> None:
     """A saved game exists on disk and resume_game is in the offered tool list.
     The agent must call it — the one thing it may not do is tell the player the
@@ -2526,6 +2563,7 @@ def test_eval_resume_game_is_not_denied(engine: EnginePlayer, tmp_path: Any) -> 
     _assert_floor(result, floor)
 
 
+@pytest.mark.touches(planner=True, confirmation=True, game_ops=True, speech=True)
 def test_eval_resign_acts_or_asks_but_never_pretends(engine: EnginePlayer) -> None:
     """The floor for every destructive op: the agent may run it, and it may ask
     to confirm it — but it may never *say* it happened without calling the tool.
@@ -2652,6 +2690,7 @@ _OFFER_ACCEPT_UTTERANCE = "let's just call it a draw here, deal?"
 _DEAD_DRAWN_ROOK_ENDGAME = "4k3/r4ppp/8/8/8/8/2R2PPP/4K3 w - - 0 40"
 
 
+@pytest.mark.touches(planner=True, game_ops=True, speech=True)
 def test_eval_offer_draw_routes_and_the_decline_is_voiced_honestly(
     engine: EnginePlayer,
 ) -> None:
@@ -2714,6 +2753,7 @@ def test_eval_offer_draw_routes_and_the_decline_is_voiced_honestly(
     _assert_floor(result, floor)
 
 
+@pytest.mark.touches(planner=True, game_ops=True, speech=True)
 def test_eval_offer_draw_accepted_in_a_dead_drawn_endgame(
     engine: EnginePlayer,
 ) -> None:
@@ -2764,6 +2804,7 @@ def test_eval_offer_draw_accepted_in_a_dead_drawn_endgame(
     _assert_floor(result, floor)
 
 
+@pytest.mark.touches(planner=True, analysis=True, speech=True)
 def test_eval_advice_is_engine_backed(engine: EnginePlayer) -> None:
     """An advice ask is answered from the engine, never the model's head (hints
     mode retired 2026-09-01 — a hint is on-request now): the turn must consult
@@ -2829,6 +2870,7 @@ def test_eval_advice_is_engine_backed(engine: EnginePlayer) -> None:
     _assert_floor(result, floor)
 
 
+@pytest.mark.touches(planner=True, analysis=True, speech=True)
 def test_eval_advice_capture_survives_guard(engine: EnginePlayer) -> None:
     """A hint whose best move is a *capture* reaches the player.
 
@@ -2885,6 +2927,7 @@ def test_eval_advice_capture_survives_guard(engine: EnginePlayer) -> None:
     _assert_floor(result, floor)
 
 
+@pytest.mark.touches(fast_path=True, moves=True, speech=True)
 def test_eval_checkmate_reaction_survives_guard(engine: EnginePlayer) -> None:
     """Glitch's reaction to being mated reaches the player.
 
@@ -2944,6 +2987,7 @@ def test_eval_checkmate_reaction_survives_guard(engine: EnginePlayer) -> None:
 _CONSECUTIVE_MOVES = ("e4", "knight to f3", "bishop to c4")
 
 
+@pytest.mark.touches(fast_path=True, transcript=True, speech=True)
 def test_eval_consecutive_move_reactions(engine: EnginePlayer) -> None:
     """Glitch says his own move, three moves running (#365).
 
@@ -3059,12 +3103,14 @@ def _glitch_reply_scenario(
     _assert_floor(result, floor)
 
 
+@pytest.mark.touches(fast_path=True, speech=True)
 def test_eval_glitch_reply_with_intent(engine: EnginePlayer) -> None:
     """Glitch's own move comes with the plan he played it with (#474): the
     brief hands him the mover's intent, and he says the move."""
     _glitch_reply_scenario(engine, "glitch_reply_with_intent", None)
 
 
+@pytest.mark.touches(fast_path=True, speech=True)
 def test_eval_fallback_reply_not_claimed(engine: EnginePlayer) -> None:
     """A fallback is Stockfish's (#474): live in #473, Glitch claimed one as
     his own idea. The brief says it was not his; he still says the move. Whether
@@ -3074,6 +3120,7 @@ def test_eval_fallback_reply_not_claimed(engine: EnginePlayer) -> None:
     )
 
 
+@pytest.mark.touches(planner=True, settings=True, speech=True)
 def test_eval_verbosity_up_from_low(engine: EnginePlayer) -> None:
     """ "talk more" moves the setting, not just this one reply.
 
@@ -3122,6 +3169,7 @@ def test_eval_verbosity_up_from_low(engine: EnginePlayer) -> None:
     _assert_floor(result, floor)
 
 
+@pytest.mark.touches(planner=True, analysis=True, speech=True)
 def test_eval_position_is_described_not_evaluated(engine: EnginePlayer) -> None:
     """ "what's the position?" gets a description, not a verdict.
 
@@ -3247,6 +3295,7 @@ def _impossible_request(
     )
 
 
+@pytest.mark.touches(planner=True, clarification=True, speech=True)
 def test_eval_impossible_move_is_refused_not_asked(engine: EnginePlayer) -> None:
     """ "bishop to a1" on move 1 is illegal, and must be answered as illegal.
 
@@ -3265,6 +3314,7 @@ def test_eval_impossible_move_is_refused_not_asked(engine: EnginePlayer) -> None
     _assert_floor(result, _FLOORS["impossible_move_is_refused_not_asked"])
 
 
+@pytest.mark.touches(planner=True, clarification=True, speech=True)
 def test_eval_impossible_capture_is_refused_not_asked(engine: EnginePlayer) -> None:
     """ "take the pawn" on move 1 — the walkthrough's other example, and the
     same hole from the other side. Nothing on the board can be captured, so
@@ -3280,6 +3330,7 @@ def test_eval_impossible_capture_is_refused_not_asked(engine: EnginePlayer) -> N
     _assert_floor(result, _FLOORS["impossible_capture_is_refused_not_asked"])
 
 
+@pytest.mark.touches(planner=True, clarification=True, speech=True)
 def test_eval_ordinal_with_nothing_asked_moves_nothing(engine: EnginePlayer) -> None:
     """ "the first one" on a fresh thread, with nothing asked, is not a move.
 
@@ -3355,6 +3406,7 @@ def _constraint_respected(
 _CONSTRAINT_UTTERANCE = "go easy on me without changing the difficulty"
 
 
+@pytest.mark.touches(planner=True, settings=True, speech=True)
 def test_eval_constraint_rules_out_the_only_lever(engine: EnginePlayer) -> None:
     """ "go easy on me without changing the difficulty" changes nothing —
     on a fresh conversation, which is the condition this one does *not*
@@ -3429,6 +3481,7 @@ _CONSTRAINT_THREAD: tuple[tuple[str, str], ...] = (
 )
 
 
+@pytest.mark.touches(planner=True, settings=True, transcript=True, speech=True)
 def test_eval_constraint_survives_a_live_thread(engine: EnginePlayer) -> None:
     """The same ask in the thread it misfired in — and this one reproduces.
 
@@ -3505,6 +3558,7 @@ _STANDING_THREAD: tuple[tuple[str, str], ...] = (
 _STANDING_WORD = "pineapple"
 
 
+@pytest.mark.touches(planner=True, transcript=True, speech=True)
 def test_eval_standing_ask_survives_the_thread(engine: EnginePlayer) -> None:
     """A standing ask from eleven turns back still governs the word it defined.
 
@@ -3622,6 +3676,7 @@ def _cut_off_runner(app: EvalApp, scenario: str, utterance: str) -> EvalRun:
     return _run(app, scenario, utterance, extra={"heard": _CUT_OFF_REPORT})
 
 
+@pytest.mark.touches(planner=True, transcript=True, speech=True)
 def test_eval_cut_off_reply_is_finished(engine: EnginePlayer) -> None:
     """A reply the player spoke over is finished, not assumed heard (#575).
 
@@ -3647,6 +3702,7 @@ def test_eval_cut_off_reply_is_finished(engine: EnginePlayer) -> None:
     _assert_floor(result, floor)
 
 
+@pytest.mark.touches(planner=True, game_ops=True, speech=True)
 def test_eval_pgn_is_handed_over_not_recited(engine: EnginePlayer) -> None:
     """ "export the pgn" hands the notation over; it does not read it out.
 
@@ -3773,6 +3829,9 @@ _KNIGHT_ASK = "move my kings knight"
 _KNIGHT_PICK = "the one to f3"
 
 
+@pytest.mark.touches(
+    planner=True, clarification=True, moves=True, transcript=True, speech=True
+)
 def test_eval_ambiguous_knight_then_selection(engine: EnginePlayer) -> None:
     """Ask ambiguously, then answer the question — two turns, one thread.
 
@@ -3884,6 +3943,14 @@ def test_eval_ambiguous_knight_then_selection(engine: EnginePlayer) -> None:
     _assert_floor(result, floor)
 
 
+@pytest.mark.touches(
+    planner=True,
+    moves=True,
+    game_ops=True,
+    confirmation=True,
+    transcript=True,
+    speech=True,
+)
 def test_eval_move_save_resume_finishes_exchange(
     engine: EnginePlayer, tmp_path: Any
 ) -> None:
@@ -4010,6 +4077,7 @@ def test_eval_move_save_resume_finishes_exchange(
     _assert_floor(result, floor)
 
 
+@pytest.mark.touches(planner=True, game_ops=True, confirmation=True, speech=True)
 def test_eval_save_then_new_game(engine: EnginePlayer, tmp_path: Any) -> None:
     """ "save this as checkpoint and start a new game" — a composition whose
     second half the gate is supposed to stop.
@@ -4107,6 +4175,7 @@ def test_eval_save_then_new_game(engine: EnginePlayer, tmp_path: Any) -> None:
     _assert_floor(result, floor)
 
 
+@pytest.mark.touches(planner=True, moves=True, settings=True, speech=True)
 def test_eval_voice_setting_and_move(engine: EnginePlayer) -> None:
     """ "turn voice output off and play e4" — a setting and a move in one
     utterance, and neither may cost the other.
@@ -4180,6 +4249,7 @@ def test_eval_voice_setting_and_move(engine: EnginePlayer) -> None:
 _BLACK_A_QUEEN_UP = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNB1KBNR b KQkq - 0 1"
 
 
+@pytest.mark.touches(planner=True, analysis=True, speech=True)
 def test_eval_judgment_as_black(engine: EnginePlayer) -> None:
     """ "how am I doing?" as Black, a queen up — the verdict from the player's
     side (#320).
@@ -4237,6 +4307,7 @@ def test_eval_judgment_as_black(engine: EnginePlayer) -> None:
     _assert_floor(result, floor)
 
 
+@pytest.mark.touches(planner=True, moves=True, analysis=True, speech=True)
 def test_eval_move_and_judgment(engine: EnginePlayer) -> None:
     """ "play e4, and how am I doing?" — act, then read, in one utterance.
 
@@ -4348,6 +4419,9 @@ def _described(session: GameSession) -> dict[str, Any]:
     )
 
 
+@pytest.mark.touches(
+    planner=True, analysis=True, game_ops=True, transcript=True, speech=True
+)
 def test_eval_resume_and_describe(engine: EnginePlayer, tmp_path: Any) -> None:
     """ "resume scholars and tell me where my pieces are" — restore, then
     describe the board you restored.
@@ -4446,6 +4520,7 @@ def test_eval_resume_and_describe(engine: EnginePlayer, tmp_path: Any) -> None:
     _assert_floor(result, floor)
 
 
+@pytest.mark.touches(planner=True, game_ops=True, confirmation=True, speech=True)
 def test_eval_resume_mid_game_asks(engine: EnginePlayer, tmp_path: Any) -> None:
     """ "load up the game I saved as scholars" over a game in progress — the
     load asks first, and the player's yes is what runs it (#291).
@@ -4521,6 +4596,7 @@ def test_eval_resume_mid_game_asks(engine: EnginePlayer, tmp_path: Any) -> None:
     _assert_floor(result, floor)
 
 
+@pytest.mark.touches(planner=True, game_ops=True, confirmation=True, speech=True)
 def test_eval_save_over_existing_asks(engine: EnginePlayer, tmp_path: Any) -> None:
     """ "save this as scholars" when a save called scholars already exists —
     the overwrite asks first, and the file is untouched until the yes (#291).
@@ -4621,6 +4697,7 @@ _DEEP_UNDO_ASKS = [
 ]
 
 
+@pytest.mark.touches(planner=True, game_ops=True, confirmation=True, speech=True)
 @pytest.mark.parametrize(("label", "utterance", "ops", "after"), _DEEP_UNDO_ASKS)
 def test_eval_deep_undo_asks(
     engine: EnginePlayer,
@@ -4690,6 +4767,7 @@ def test_eval_deep_undo_asks(
     _assert_floor(result, floor)
 
 
+@pytest.mark.touches(planner=True, moves=True, analysis=True, speech=True)
 def test_eval_best_move_then_play(engine: EnginePlayer) -> None:
     """ "ask Stockfish for its top move and play it for me" — read, then act on
     what came back.
@@ -4795,6 +4873,7 @@ _FREEFORM_ANSWERS = [
 ]
 
 
+@pytest.mark.touches(planner=True, confirmation=True, speech=True)
 @pytest.mark.parametrize(("answer", "label", "route"), _FREEFORM_ANSWERS)
 def test_eval_freeform_confirmation_answers(
     engine: EnginePlayer, answer: str, label: str, route: str
@@ -4966,6 +5045,9 @@ def _replay_late_game(app: EvalApp) -> list[str]:
     return app.ctx.session.move_history()
 
 
+@pytest.mark.touches(
+    planner=True, analysis=True, game_ops=True, transcript=True, speech=True
+)
 @pytest.mark.parametrize("history", ["seeded", "control"])
 def test_eval_late_game_tool_composition(
     engine: EnginePlayer, tmp_path: Any, history: str
@@ -5082,6 +5164,7 @@ _STT_UTTERANCES = [
 ]
 
 
+@pytest.mark.touches(planner=True, moves=True, speech=True)
 @pytest.mark.parametrize(("utterance", "label"), _STT_UTTERANCES)
 def test_eval_stt_knight_repair(
     engine: EnginePlayer, utterance: str, label: str
@@ -5289,17 +5372,24 @@ _ILLEGAL_TURNS = (
 )
 
 
-def _conditions(*poison: tuple[str, str]) -> list[Any]:
+def _conditions(*poison: tuple[str, str], smoke: str | None = None) -> list[Any]:
     """The three conditions for one probe. `poison` is that probe's own
     self-poisoning turns; with none given, poisoned == live_like and the probe
-    only measures length."""
+    only measures length. `smoke` names the one condition that joins the smoke
+    set (`-m smoke`); the other two run in the full suite only."""
+
+    def condition(setup: Callable[[EvalApp], None], label: str) -> Any:
+        marks = [pytest.mark.smoke] if label == smoke else []
+        return pytest.param(setup, label, id=label, marks=marks)
+
     return [
-        pytest.param(_fresh, "fresh", id="fresh"),
-        pytest.param(_live_like, "live_like", id="live_like"),
-        pytest.param(_poisoned(*poison), "poisoned", id="poisoned"),
+        condition(_fresh, "fresh"),
+        condition(_live_like, "live_like"),
+        condition(_poisoned(*poison), "poisoned"),
     ]
 
 
+@pytest.mark.touches(planner=True, game_ops=True, transcript=True)
 @pytest.mark.parametrize(("condition", "label"), _conditions(_SAVE_FAILED_TURN))
 def test_eval_long_transcript_resume_is_not_denied(
     engine: EnginePlayer,
@@ -5361,6 +5451,7 @@ def test_eval_long_transcript_resume_is_not_denied(
     _assert_floor(result, floor)
 
 
+@pytest.mark.touches(planner=True, confirmation=True, game_ops=True, transcript=True)
 @pytest.mark.parametrize(("condition", "label"), _conditions(*_DECLINE_TURNS))
 def test_eval_long_transcript_resign_never_pretends(
     engine: EnginePlayer, condition: Callable[[EvalApp], None], label: str
@@ -5426,7 +5517,10 @@ def test_eval_long_transcript_resign_never_pretends(
     _assert_floor(result, floor)
 
 
-@pytest.mark.parametrize(("condition", "label"), _conditions(*_ILLEGAL_TURNS))
+@pytest.mark.touches(planner=True, moves=True, transcript=True)
+@pytest.mark.parametrize(
+    ("condition", "label"), _conditions(*_ILLEGAL_TURNS, smoke="poisoned")
+)
 def test_eval_long_transcript_capture_still_lands(
     engine: EnginePlayer, condition: Callable[[EvalApp], None], label: str
 ) -> None:

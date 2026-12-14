@@ -32,6 +32,9 @@ suite nobody runs on a laptop.
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -1358,3 +1361,55 @@ def test_the_cut_off_check_is_a_harness_error_when_the_report_never_landed() -> 
     assert classify(status_code=200, stop_reason="completed", error=RuntimeError()) is (
         Outcome.HARNESS
     )
+
+
+def _marks(fn: Any, name: str) -> list[Any]:
+    return [m for m in getattr(fn, "pytestmark", []) if m.name == name]
+
+
+def test_every_eval_scenario_names_the_paths_it_touches() -> None:
+    """`-m "touches(speech=True)"` selects by keyword, so a scenario with no
+    mark, or a misspelled path, would silently fall out of every Level 1 run."""
+    scenarios = {
+        name: fn
+        for name, fn in vars(test_agent_evals).items()
+        if name.startswith("test_eval_") and callable(fn)
+    }
+    assert scenarios
+    for name, fn in scenarios.items():
+        (touches,) = _marks(fn, "touches")
+        paths = touches.kwargs
+        assert paths, name
+        assert set(paths) <= set(test_agent_evals.TOUCH_PATHS), name
+        assert all(value is True for value in paths.values()), name
+
+
+def test_the_smoke_set_is_small_and_holds_the_release_blocker() -> None:
+    """`-m smoke`: 5 to 8 scenarios, one per main route, and `long_capture`
+    (release-blocking) in exactly one condition. Collected the way the person
+    runs it, so a param-level mark counts."""
+    backend = Path(__file__).resolve().parent.parent
+    out = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "tests/test_agent_evals.py",
+            "--collect-only",
+            "-q",
+            "-m",
+            "smoke",
+            "-o",
+            "addopts=",
+            "-p",
+            "no:cacheprovider",
+        ],
+        cwd=backend,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    ids = [line.split("::")[1] for line in out.splitlines() if "::" in line]
+    assert 5 <= len(ids) <= 8, ids
+    capture = [i for i in ids if i.startswith("test_eval_long_transcript_capture")]
+    assert capture == ["test_eval_long_transcript_capture_still_lands[poisoned]"]

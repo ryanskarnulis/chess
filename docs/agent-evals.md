@@ -161,11 +161,75 @@ that run no pair's *verdict* split in either mode: every probe item now reads
 20/20 or 0/20, so a paired probe earns its keep on a change that moves an item
 off one of those, and on the harness scenarios that sit between.
 
+## Scope and the smoke set
+
+A change runs only the evals it can reach (`../agent-standard/eval-scope.md`):
+
+| Level | Run |
+| --- | --- |
+| 0: never alters what the model is sent | `.venv/bin/pytest tests/test_profile_bytes.py tests/test_mover_bytes.py`, passing unchanged. No live evals. |
+| 1: some paths only | The scenarios tagged with those paths, plus the smoke set. |
+| 2: the core prompt, tool list or schemas, or the loop | The full suite. |
+| 3: a model, a sampling profile, `agentkit/`, `evalstats.py`, a milestone | The full suite, every app. |
+
+**Level 0 is `tests/test_profile_bytes.py`**: the planner's, narrator's (thinking
+off and on), observe beat's and answer reader's real requests, built from the
+real registry and tool definitions, pinned per model against
+`fixtures/<model>_requests.json`. The mover's are `test_mover_bytes.py`'s. It
+pins fixed inputs: a prompt, tool-list or profile edit moves it; a change to
+what a state block, handoff or history *holds* on other boards does not, so
+that is Level 1.
+
+**Tags.** Each scenario carries `@pytest.mark.touches(path=True, ...)`. The
+paths: `fast_path` (no planner), `planner` (a brain-routed turn), `speech` (the
+narrator's words are read), `confirmation` (the gate, an armed op),
+`settings`, `clarification` (ambiguous, impossible or illegal asks),
+`transcript` (earlier turns shape the answer), `analysis` (evaluate, best
+moves, review, describe), `moves` (a `make_move` has to land), `game_ops`
+(new game, undo, resign, draw, save, resume, export). `test_eval_harness.py`
+fails a scenario with none or a misspelled one.
+
+```bash
+CHESSAPP_AGENT_EVALS=1 .venv/bin/pytest tests/test_agent_evals.py -v -s \
+  -m "touches(confirmation=True) or touches(game_ops=True) or smoke"
+```
+
+One `touches(...)` term per path, joined with `or`; a shared personality edit
+is `-m "touches(speech=True) or smoke"`. List what a mark selects with
+`--collect-only -q -m ...` (no env var needed).
+
+**Smoke set** (`-m smoke`), one scenario per main route, the release blocker in
+it:
+
+| Scenario | Route it stands for |
+| --- | --- |
+| `fast_path_normal` | The fast path: a parsed move, no planner, one narrator call. |
+| `plain_move` | A planner turn that lands a move. |
+| `judgment_question` | Analysis: a verdict read from a tool, never from vibes. |
+| `settings_by_speech` | A setting changed by speech. |
+| `ambiguous_move` | Clarification: asks, never guesses. |
+| `destructive_confirm` | The gate: arms on the first ask, resets on the yes. |
+| `long_capture[poisoned]` | The release blocker, in its hardest condition: the 20-turn thread plus two stale "Illegal move." replies. `fresh` and `live_like` run in the full suite only. |
+
+Left out: `undo_and_replace` (loop control, 20 of the 58 model calls it took to
+fit the set) and the zero-model routes (`fast_path_low`,
+`resign_literal_fast_path`), which cost no GPU and run when tagged in.
+
+Run it as `CHESSAPP_AGENT_EVALS=1 .venv/bin/pytest tests/test_agent_evals.py
+-m smoke -v -s`. `test_eval_harness.py` holds it to 5-8 scenarios with
+`long_capture` in exactly one condition.
+
+Timing, 2026-12-14 on qwen4-35b-a3b: 38 model calls. Measured with
+`undo_and_replace` in (8 scenarios, 51 minutes) while four other suites shared
+the server, call times about twice the recorded 25 s; all 8 passed,
+`ambiguous_move` and `long_capture[poisoned]` 5/5. At 25 s a call the seven
+take about 16 minutes on an idle GPU (estimated, not measured).
+
 ## The gating rule
 
-**Run this harness before merging any prompt, model, or loop change; the
-baseline must not regress.** If the baseline legitimately shifts, re-record it
-here in the same PR and say why.
+**Run what the change can reach (above) before merging any prompt, model, or
+loop change; the baseline must not regress.** If the baseline legitimately
+shifts, re-record it here in the same PR and say why.
 
 A green means *not statistically below the floor* (one-sided Wilson bound,
 block-sequential sampling — `tests/evalstats.py`, unit-tested off the GPU),
